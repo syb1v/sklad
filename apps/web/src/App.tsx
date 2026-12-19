@@ -6,10 +6,24 @@ import {
   setCsrfToken,
   type Me,
 } from "./api";
+import {
+  cacheOfflineSnapshot,
+  clearOfflineUser,
+  discardOfflineOp,
+  isNetworkError,
+  listOutbox,
+  onOfflineChanged,
+  readOfflineUser,
+  saveOfflineUser,
+  syncOfflineOutbox,
+  type OutboxOp,
+} from "./offline";
 import { Icon } from "./components";
+import { ApiTokensPage } from "./pages/ApiTokensPage";
 import { CatalogPage } from "./pages/CatalogPage";
 import { JournalPage } from "./pages/JournalPage";
 import { LoginPage } from "./pages/LoginPage";
+import { OrdersPage } from "./pages/OrdersPage";
 import { PlacesPage } from "./pages/PlacesPage";
 import { ReceiptPage } from "./pages/ReceiptPage";
 import { SalePage } from "./pages/SalePage";
@@ -19,12 +33,14 @@ import { WriteoffPage } from "./pages/WriteoffPage";
 
 type PageKey =
   | "stock"
+  | "orders"
   | "products"
   | "receipt"
   | "writeoff"
   | "sale"
   | "journal"
   | "places"
+  | "api"
   | "users";
 
 interface NavItem {
@@ -36,12 +52,14 @@ interface NavItem {
 
 const NAV: NavItem[] = [
   { key: "stock", label: "Остатки", icon: "stock", roles: ["admin", "manager", "cashier", "storekeeper"] },
+  { key: "orders", label: "Заказы", icon: "receipt", roles: ["admin", "manager", "cashier", "storekeeper"] },
   { key: "products", label: "Товары", icon: "product", roles: ["admin", "manager", "cashier", "storekeeper"] },
   { key: "sale", label: "Продажа", icon: "sale", roles: ["admin", "manager", "cashier"] },
   { key: "receipt", label: "Приход", icon: "receipt", roles: ["admin", "manager", "storekeeper"] },
   { key: "writeoff", label: "Списание", icon: "writeoff", roles: ["admin", "manager", "storekeeper"] },
   { key: "journal", label: "Журнал", icon: "journal", roles: ["admin", "manager", "storekeeper"] },
-  { key: "places", label: "Склады и кассы", icon: "places", roles: ["admin", "manager", "cashier", "storekeeper"] },
+  { key: "places", label: "Склады", icon: "places", roles: ["admin", "manager", "cashier", "storekeeper"] },
+  { key: "api", label: "API", icon: "journal", roles: ["admin"] },
   { key: "users", label: "Пользователи", icon: "users", roles: ["admin"] },
 ];
 
@@ -56,8 +74,22 @@ export function App() {
   const [checking, setChecking] = useState(Boolean(getCsrfToken()));
   const [page, setPage] = useState<PageKey>("stock");
 
+  const [outbox, setOutbox] = useState<OutboxOp[]>([]);
+
+  const refreshOutbox = useCallback(async () => {
+    setOutbox(await listOutbox());
+  }, []);
+
+  const runBackgroundSync = useCallback(async () => {
+    if (typeof navigator !== "undefined" && !navigator.onLine) return;
+    await cacheOfflineSnapshot();
+    await syncOfflineOutbox().catch(() => undefined);
+    await refreshOutbox();
+  }, [refreshOutbox]);
+
   const clearSession = useCallback(() => {
     setCsrfToken("");
+    clearOfflineUser();
     setUser(null);
   }, []);
 
@@ -67,11 +99,19 @@ export function App() {
     api<Me>("/auth/me")
       .then((me) => {
         if (cancelled) return;
+        saveOfflineUser(me);
         setUser(me);
         setPage(defaultPage(me.role));
       })
-      .catch(() => {
-        if (!cancelled) clearSession();
+      .catch((error) => {
+        if (cancelled) return;
+        const cached = readOfflineUser<Me>();
+        if (isNetworkError(error) && cached) {
+          setUser(cached);
+          setPage(defaultPage(cached.role));
+        } else {
+          clearSession();
+        }
       })
       .finally(() => {
         if (!cancelled) setChecking(false);
@@ -83,9 +123,24 @@ export function App() {
 
   function handleLogin(me: Me, csrf: string) {
     setCsrfToken(csrf);
+    saveOfflineUser(me);
     setUser(me);
     setPage(defaultPage(me.role));
   }
+
+  useEffect(() => {
+    if (!user) return;
+    void runBackgroundSync();
+    const handleOnline = () => void runBackgroundSync();
+    window.addEventListener("online", handleOnline);
+    const unsubscribe = onOfflineChanged(() => void refreshOutbox());
+    const timer = window.setInterval(() => void refreshOutbox(), 5000);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      unsubscribe();
+      window.clearInterval(timer);
+    };
+  }, [user, refreshOutbox, runBackgroundSync]);
 
   async function logout() {
     try {
@@ -138,7 +193,7 @@ export function App() {
         </nav>
         <div className="sidebar-foot">
           Версия
-          <span className="mono">{__APP_VERSION__} · M1</span>
+          <span className="mono">{__APP_VERSION__} · API</span>
           <div className="sidebar-barcode" aria-hidden="true">
             {BARCODE_WIDTHS.map((width, index) => (
               <span key={index} style={{ width: `${width + 1}px`, flex: "none" }} />
@@ -174,16 +229,82 @@ export function App() {
         </header>
 
         <main className="content">
+          <OfflineQueueBanner
+            ops={outbox}
+            onSync={() => void runBackgroundSync()}
+            onRefresh={() => void refreshOutbox()}
+          />
           {page === "stock" && <StockPage user={user} />}
+          {page === "orders" && <OrdersPage user={user} />}
           {page === "products" && <CatalogPage user={user} />}
           {page === "sale" && <SalePage />}
           {page === "receipt" && <ReceiptPage />}
           {page === "writeoff" && <WriteoffPage />}
           {page === "journal" && <JournalPage />}
           {page === "places" && <PlacesPage user={user} />}
+          {page === "api" && <ApiTokensPage />}
           {page === "users" && <UsersPage current={user} />}
         </main>
       </div>
     </div>
+  );
+}
+
+
+function OfflineQueueBanner({
+  ops,
+  onSync,
+  onRefresh,
+}: {
+  ops: OutboxOp[];
+  onSync: () => void;
+  onRefresh: () => void;
+}) {
+  if (ops.length === 0) return null;
+  const pending = ops.filter((op) => op.status === "pending");
+  const rejected = ops.filter((op) => op.status === "rejected");
+  return (
+    <section className="offline-banner">
+      <div className="offline-banner-main">
+        <strong>Офлайн-очередь</strong>
+        <span>
+          {pending.length > 0 ? `${pending.length} ждёт синхронизации` : "нет ожидающих"}
+          {rejected.length > 0 ? ` · ${rejected.length} отклонено` : ""}
+          {typeof navigator !== "undefined" && !navigator.onLine ? " · сеть недоступна" : ""}
+        </span>
+      </div>
+      <div className="offline-banner-actions">
+        {pending.length > 0 && (
+          <button className="button button-secondary button-small" type="button" onClick={onSync}>
+            Синхронизировать
+          </button>
+        )}
+        <button className="button button-ghost button-small" type="button" onClick={onRefresh}>
+          Обновить
+        </button>
+      </div>
+      {rejected.length > 0 && (
+        <div className="offline-conflicts">
+          {rejected.map((op) => (
+            <div className="offline-conflict" key={op.id}>
+              <div>
+                <strong className="mono">{op.kind}</strong>{" "}
+                <span className="badge badge-danger">{op.error_code}</span>
+                <div className="cell-sub">{op.error_detail}</div>
+              </div>
+              <button
+                className="button button-ghost button-small"
+                type="button"
+                onClick={() => {
+                  void discardOfflineOp(op.id).then(onRefresh);
+                }}
+              >
+                Убрать из очереди
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }

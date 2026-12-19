@@ -117,6 +117,7 @@ async fn seed_product(
                 article: article.into(),
                 category_id: category.id,
                 brand_id: None,
+                name: Some("Model X".into()),
                 model: "Model X".into(),
                 attributes: Some(json!({"color": "black"})),
                 purchase_price: "100.00".parse().unwrap(),
@@ -162,7 +163,10 @@ async fn last_unit_race_and_restricted_role() {
                     &admin,
                     &format!("race-sale-{index}"),
                     SaleInput {
-                        register_id: register.id,
+                        register_id: None,
+                        warehouse_id: Some(register.warehouse_id),
+                        payment_method: Some("cash".into()),
+                        payment_note: None,
                         lines: vec![QtyLineInput {
                             product_id: product.id,
                             qty: 1,
@@ -225,7 +229,10 @@ async fn idempotency_permissions_and_money() {
             &h.admin,
             "idem-sale-1",
             SaleInput {
-                register_id: register.id,
+                register_id: None,
+                warehouse_id: Some(register.warehouse_id),
+                payment_method: Some("cash".into()),
+                payment_note: None,
                 lines: vec![QtyLineInput {
                     product_id: product.id,
                     qty: 2,
@@ -243,7 +250,10 @@ async fn idempotency_permissions_and_money() {
             &h.admin,
             "idem-sale-1",
             SaleInput {
-                register_id: register.id,
+                register_id: None,
+                warehouse_id: Some(register.warehouse_id),
+                payment_method: Some("cash".into()),
+                payment_note: None,
                 lines: vec![QtyLineInput {
                     product_id: product.id,
                     qty: 2,
@@ -261,7 +271,10 @@ async fn idempotency_permissions_and_money() {
             &h.admin,
             "idem-sale-1",
             SaleInput {
-                register_id: register.id,
+                register_id: None,
+                warehouse_id: Some(register.warehouse_id),
+                payment_method: Some("cash".into()),
+                payment_note: None,
                 lines: vec![QtyLineInput {
                     product_id: product.id,
                     qty: 1,

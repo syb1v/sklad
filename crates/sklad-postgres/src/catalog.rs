@@ -5,7 +5,7 @@ use sqlx::PgConnection;
 use sqlx::types::Json as SqlxJson;
 use uuid::Uuid;
 
-use crate::models::{BrandView, CategoryView, ProductView};
+use crate::models::{BrandView, CategoryView, ProductImageRecord, ProductImageView, ProductView};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct ProductRow {
@@ -15,6 +15,7 @@ struct ProductRow {
     category_name: String,
     brand_id: Option<Uuid>,
     brand_name: Option<String>,
+    name: String,
     model: String,
     attributes: SqlxJson<Value>,
     purchase_price: Decimal,
@@ -30,6 +31,7 @@ pub struct ProductWrite {
     pub article: String,
     pub category_id: Uuid,
     pub brand_id: Option<Uuid>,
+    pub name: String,
     pub model: String,
     pub attributes: Value,
     pub purchase_price: Decimal,
@@ -61,11 +63,13 @@ fn into_view(row: ProductRow, barcodes: Vec<String>) -> ProductView {
         category_name: row.category_name,
         brand_id: row.brand_id,
         brand_name: row.brand_name,
+        name: row.name,
         model: row.model,
         attributes: row.attributes.0,
         purchase_price: Some(row.purchase_price),
         retail_price: row.retail_price,
         barcodes,
+        images: Vec::new(),
         created_at: row.created_at,
         updated_at: row.updated_at,
         row_version: row.row_version,
@@ -226,12 +230,13 @@ pub async fn list_products(
     };
     let rows = sqlx::query_as::<_, ProductRow>(
         "SELECT p.id, p.article, p.category_id, c.name AS category_name,
-                p.brand_id, b.name AS brand_name, p.model, p.attributes,
+                p.brand_id, b.name AS brand_name, p.name, p.model, p.attributes,
                 p.purchase_price, p.retail_price, p.created_at, p.updated_at, p.row_version
          FROM products p
          JOIN categories c ON c.id = p.category_id
          LEFT JOIN brands b ON b.id = p.brand_id
          WHERE ($1::text IS NULL OR lower(p.article) LIKE '%' || lower($1) || '%'
+                OR lower(p.name) LIKE '%' || lower($1) || '%'
                 OR lower(p.model) LIKE '%' || lower($1) || '%')
            AND ($2::uuid IS NULL OR p.category_id = $2)
            AND ($3::uuid IS NULL OR p.brand_id = $3)
@@ -270,7 +275,7 @@ pub async fn get_product(
 ) -> Result<Option<ProductView>, sqlx::Error> {
     let row = sqlx::query_as::<_, ProductRow>(
         "SELECT p.id, p.article, p.category_id, c.name AS category_name,
-                p.brand_id, b.name AS brand_name, p.model, p.attributes,
+                p.brand_id, b.name AS brand_name, p.name, p.model, p.attributes,
                 p.purchase_price, p.retail_price, p.created_at, p.updated_at, p.row_version
          FROM products p
          JOIN categories c ON c.id = p.category_id
@@ -311,13 +316,14 @@ pub async fn insert_product(
 ) -> Result<ProductView, sqlx::Error> {
     sqlx::query(
         "INSERT INTO products
-            (id, article, category_id, brand_id, model, attributes, purchase_price, retail_price)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            (id, article, category_id, brand_id, name, model, attributes, purchase_price, retail_price)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
     .bind(product.id)
     .bind(&product.article)
     .bind(product.category_id)
     .bind(product.brand_id)
+    .bind(&product.name)
     .bind(&product.model)
     .bind(SqlxJson(product.attributes.clone()))
     .bind(product.purchase_price)
@@ -345,14 +351,15 @@ pub async fn update_product(
 ) -> Result<Option<ProductView>, sqlx::Error> {
     let updated = sqlx::query(
         "UPDATE products
-         SET article = $2, category_id = $3, brand_id = $4, model = $5, attributes = $6,
-             purchase_price = $7, retail_price = $8, updated_at = now(), row_version = row_version + 1
-         WHERE id = $1 AND row_version = $9",
+         SET article = $2, category_id = $3, brand_id = $4, name = $5, model = $6, attributes = $7,
+             purchase_price = $8, retail_price = $9, updated_at = now(), row_version = row_version + 1
+         WHERE id = $1 AND row_version = $10",
     )
     .bind(product.id)
     .bind(&product.article)
     .bind(product.category_id)
     .bind(product.brand_id)
+    .bind(&product.name)
     .bind(&product.model)
     .bind(SqlxJson(product.attributes.clone()))
     .bind(product.purchase_price)
@@ -427,5 +434,165 @@ pub async fn brand_name_exists(
     .bind(name)
     .bind(except_id)
     .fetch_one(conn)
+    .await
+}
+
+pub async fn lock_product(conn: &mut PgConnection, product_id: Uuid) -> Result<bool, sqlx::Error> {
+    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM products WHERE id = $1 FOR UPDATE")
+        .bind(product_id)
+        .fetch_optional(conn)
+        .await?;
+    Ok(id.is_some())
+}
+
+pub async fn list_product_images(
+    conn: &mut PgConnection,
+    product_id: Uuid,
+) -> Result<Vec<ProductImageView>, sqlx::Error> {
+    sqlx::query_as::<_, ProductImageView>(
+        "SELECT id, product_id, position, mime, bytes, width, height, created_at
+         FROM product_images WHERE product_id = $1 ORDER BY position",
+    )
+    .bind(product_id)
+    .fetch_all(conn)
+    .await
+}
+
+pub async fn list_product_image_records(
+    conn: &mut PgConnection,
+    product_id: Uuid,
+) -> Result<Vec<ProductImageRecord>, sqlx::Error> {
+    sqlx::query_as::<_, ProductImageRecord>(
+        "SELECT id, product_id, position, original_key, card_key, thumb_key, mime, bytes,
+                width, height, sha256, created_at
+         FROM product_images WHERE product_id = $1 ORDER BY position",
+    )
+    .bind(product_id)
+    .fetch_all(conn)
+    .await
+}
+
+pub async fn get_product_image_record(
+    conn: &mut PgConnection,
+    image_id: Uuid,
+) -> Result<Option<ProductImageRecord>, sqlx::Error> {
+    sqlx::query_as::<_, ProductImageRecord>(
+        "SELECT id, product_id, position, original_key, card_key, thumb_key, mime, bytes,
+                width, height, sha256, created_at
+         FROM product_images WHERE id = $1",
+    )
+    .bind(image_id)
+    .fetch_optional(conn)
+    .await
+}
+
+pub async fn insert_product_image(
+    conn: &mut PgConnection,
+    record: &ProductImageRecord,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO product_images
+            (id, product_id, position, original_key, card_key, thumb_key, mime, bytes,
+             width, height, sha256)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+    )
+    .bind(record.id)
+    .bind(record.product_id)
+    .bind(record.position)
+    .bind(&record.original_key)
+    .bind(&record.card_key)
+    .bind(&record.thumb_key)
+    .bind(&record.mime)
+    .bind(record.bytes)
+    .bind(record.width)
+    .bind(record.height)
+    .bind(&record.sha256)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_product_image(
+    conn: &mut PgConnection,
+    image_id: Uuid,
+) -> Result<Option<ProductImageRecord>, sqlx::Error> {
+    sqlx::query_as::<_, ProductImageRecord>(
+        "DELETE FROM product_images WHERE id = $1 RETURNING
+            id, product_id, position, original_key, card_key, thumb_key, mime, bytes,
+            width, height, sha256, created_at",
+    )
+    .bind(image_id)
+    .fetch_optional(conn)
+    .await
+}
+
+pub async fn set_product_image_positions(
+    conn: &mut PgConnection,
+    product_id: Uuid,
+    ordered_ids: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    for (index, image_id) in ordered_ids.iter().enumerate() {
+        let position = i16::try_from(index + 1).unwrap_or(i16::MAX);
+        sqlx::query("UPDATE product_images SET position = $3 WHERE product_id = $1 AND id = $2")
+            .bind(product_id)
+            .bind(image_id)
+            .bind(position)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+pub async fn search_product_ids(
+    conn: &mut PgConnection,
+    query: &str,
+    limit: i64,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT p.id
+         FROM products p
+         WHERE lower(p.article) = lower($1)
+            OR EXISTS (
+                SELECT 1 FROM product_barcodes b
+                WHERE b.product_id = p.id AND b.barcode = $1
+            )
+            OR lower(p.name) LIKE '%' || lower($1) || '%'
+            OR lower(p.model) LIKE '%' || lower($1) || '%'
+            OR similarity(lower(p.name), lower($1)) >= 0.15
+            OR similarity(lower(p.model), lower($1)) >= 0.15
+         ORDER BY
+            CASE
+                WHEN lower(p.article) = lower($1) THEN 0
+                WHEN EXISTS (
+                    SELECT 1 FROM product_barcodes b
+                    WHERE b.product_id = p.id AND b.barcode = $1
+                ) THEN 1
+                WHEN lower(p.name) = lower($1) THEN 2
+                WHEN lower(p.article) LIKE lower($1) || '%' THEN 3
+                WHEN lower(p.name) LIKE lower($1) || '%' THEN 4
+                ELSE 5
+            END,
+            greatest(similarity(lower(p.name), lower($1)), similarity(lower(p.model), lower($1))) DESC,
+            lower(p.name), p.id
+         LIMIT $2",
+    )
+    .bind(query)
+    .bind(limit)
+    .fetch_all(conn)
+    .await
+}
+
+pub async fn available_qty_at_warehouse(
+    conn: &mut PgConnection,
+    product_id: Uuid,
+    warehouse_id: Uuid,
+) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT available_qty FROM stock_by_warehouse
+         WHERE product_id = $1 AND warehouse_id = $2",
+    )
+    .bind(product_id)
+    .bind(warehouse_id)
+    .fetch_optional(conn)
     .await
 }

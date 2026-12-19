@@ -81,6 +81,38 @@ impl Service {
             role: parse_role(&session.role)?,
             session_id: session.session_id,
             csrf_hash: session.csrf_hash,
+            api_token_id: None,
+            api_scopes: Vec::new(),
+            offline_device_id: None,
+        })
+    }
+
+    pub async fn authenticate_api_token(&self, token: &str) -> Result<Principal, ServiceError> {
+        if token.is_empty() {
+            return Err(ServiceError::unauthorized("API-токен отсутствует"));
+        }
+        let mut conn = self.db.pool.acquire().await?;
+        let Some(auth) =
+            sklad_postgres::orders::find_api_token_by_hash(&mut conn, &sha256(token.as_bytes()))
+                .await?
+        else {
+            return Err(ServiceError::unauthorized(
+                "API-токен недействителен или отозван",
+            ));
+        };
+        if !auth.is_active {
+            return Err(ServiceError::unauthorized("Владелец API-токена отключён"));
+        }
+        sklad_postgres::orders::touch_api_token(&mut conn, auth.token_id).await?;
+        Ok(Principal {
+            user_id: auth.created_by_user_id,
+            login: auth.login,
+            role: parse_role(&auth.role)?,
+            session_id: Uuid::nil(),
+            csrf_hash: Vec::new(),
+            api_token_id: Some(auth.token_id),
+            api_scopes: auth.scopes,
+            offline_device_id: None,
         })
     }
 

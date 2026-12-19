@@ -67,6 +67,14 @@ impl FromRequestParts<AppState> for AuthUser {
             .filter(|value| !value.is_empty());
 
         let cookie_token = cookie_value(&parts.headers, "sklad_session");
+        if let Some(token) = bearer.filter(|token| token.starts_with("sklad_")) {
+            let principal = state
+                .service
+                .authenticate_api_token(token)
+                .await
+                .map_err(ApiError)?;
+            return Ok(AuthUser(principal));
+        }
         let (token, via_cookie) = match (bearer, cookie_token) {
             (Some(token), _) => (token.to_owned(), false),
             (None, Some(token)) => (token, true),

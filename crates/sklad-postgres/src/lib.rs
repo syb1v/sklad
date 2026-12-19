@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod catalog;
 pub mod models;
+pub mod orders;
 pub mod stock;
 
 use anyhow::Context;

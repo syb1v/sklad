@@ -11,6 +11,7 @@ import {
   type Warehouse,
 } from "../api";
 import { DataTable, ErrorBanner, Icon, Notice } from "../components";
+import { enqueueOffline, getCachedCatalog, isNetworkError } from "../offline";
 
 interface WriteoffLineDraft {
   key: number;
@@ -47,6 +48,16 @@ export function WriteoffPage() {
       setDocuments(docPage.items);
       setWarehouseId((current) => current || warehouseList[0]?.id || "");
     } catch (err) {
+      if (isNetworkError(err)) {
+        const cached = await getCachedCatalog();
+        if (cached.warehouses.length > 0 || cached.products.length > 0) {
+          setWarehouses(cached.warehouses);
+          setProducts(cached.products);
+          setWarehouseId((current) => current || cached.warehouses[0]?.id || "");
+          setNotice("Нет сети: работаем с офлайн-кэшем каталога");
+          return;
+        }
+      }
       setError(errorText(err));
     }
   }, []);
@@ -98,7 +109,18 @@ export function WriteoffPage() {
       const docPage = await api<Page<StockDocument>>("/writeoffs?limit=100");
       setDocuments(docPage.items);
     } catch (err) {
-      setError(errorText(err));
+      if (isNetworkError(err)) {
+        const op = await enqueueOffline("writeoff", {
+          warehouse_id: warehouseId,
+          lines: prepared,
+        });
+        setNotice(
+          `Нет сети: списание поставлено в офлайн-очередь (#${op.sequence}). При нехватке остатка сервер его отклонит.`,
+        );
+        setLines([emptyLine()]);
+      } else {
+        setError(errorText(err));
+      }
     } finally {
       setBusy(false);
     }

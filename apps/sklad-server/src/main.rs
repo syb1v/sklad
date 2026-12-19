@@ -33,7 +33,8 @@ async fn main() -> anyhow::Result<()> {
     let db = Db::connect(&database_url, 10)
         .await
         .context("подключение к PostgreSQL ролью приложения")?;
-    let service = Service::new(db);
+    let media_root = env::var("MEDIA_ROOT").unwrap_or_else(|_| "./data/media".to_owned());
+    let service = Service::with_media_root(db, media_root);
 
     if let (Ok(login), Ok(password)) = (
         env::var("BOOTSTRAP_ADMIN_LOGIN"),

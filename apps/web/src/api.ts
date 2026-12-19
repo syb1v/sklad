@@ -33,14 +33,81 @@ export interface Product {
   category_name: string;
   brand_id: string | null;
   brand_name: string | null;
+  name: string;
   model: string;
   attributes: Record<string, unknown>;
   purchase_price?: string;
   retail_price: string;
   barcodes: string[];
+  images?: ProductImage[];
   created_at: string;
   updated_at: string;
   row_version: number;
+}
+
+export interface ProductImage {
+  id: string;
+  product_id: string;
+  position: number;
+  mime: string;
+  bytes: number;
+  width: number;
+  height: number;
+  created_at: string;
+}
+
+export interface SearchProductResult extends Product {
+  available_qty: number | null;
+}
+
+export interface OrderLine {
+  line_no: number;
+  product_id: string;
+  article: string;
+  name: string;
+  model: string;
+  qty: number;
+  unit_price: string;
+  line_total: string;
+}
+
+export interface Order {
+  id: string;
+  external_ref: string | null;
+  warehouse_id: string;
+  status: "reserved" | "fulfilled" | "cancelled";
+  comment: string | null;
+  payment_method: string | null;
+  payment_note: string | null;
+  created_at: string;
+  updated_at: string;
+  row_version: number;
+  lines: OrderLine[];
+  total: string;
+}
+
+export interface ApiToken {
+  id: string;
+  name: string;
+  prefix: string;
+  scopes: string[];
+  created_at: string;
+  expires_at: string | null;
+  revoked_at: string | null;
+  last_used_at: string | null;
+}
+
+export interface OfflineSyncItemResult {
+  client_op_id: string;
+  sequence: number;
+  status: "applied" | "duplicate" | "rejected";
+  document_id: string | null;
+  error_code: string | null;
+  error_detail: string | null;
+}
+
+export interface OutboxResult {
+  results: OfflineSyncItemResult[];
 }
 
 export interface Warehouse {
@@ -75,6 +142,7 @@ export interface StockBalance {
   on_hand_qty: number;
   available_qty: number;
   register_qty: number;
+  order_qty: number;
   purchase_price?: string;
   retail_price: string;
 }
@@ -96,6 +164,9 @@ export interface StockDocument {
   register_id: string | null;
   source: string;
   offline: boolean;
+  order_id?: string;
+  payment_method?: string;
+  payment_note?: string;
   created_by_user_id?: string;
   occurred_at: string;
   created_at: string;
@@ -195,7 +266,8 @@ interface RequestOptions {
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const method = options.method ?? (options.body === undefined ? "GET" : "POST");
   const headers = new Headers();
-  if (options.body !== undefined) {
+  const isForm = typeof FormData !== "undefined" && options.body instanceof FormData;
+  if (options.body !== undefined && !isForm) {
     headers.set("Content-Type", "application/json");
   }
   if (method !== "GET" && method !== "HEAD") {
@@ -211,7 +283,12 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       method,
       headers,
       credentials: "include",
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body:
+        options.body === undefined
+          ? undefined
+          : isForm
+            ? (options.body as FormData)
+            : JSON.stringify(options.body),
     });
   } catch {
     throw new ApiError(0, "network_error", "Сервер недоступен. Проверьте подключение.");
@@ -233,6 +310,9 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       detail?: string;
       errors?: FieldError[];
     };
+    if (response.status >= 500 && !problem.code) {
+      throw new ApiError(0, "network_error", "Сервер недоступен. Проверьте подключение.");
+    }
     throw new ApiError(
       response.status,
       problem.code ?? "error",

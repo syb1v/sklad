@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use sklad_postgres::models::{DocumentView, UserView};
+use sklad_postgres::models::{ApiTokenView, DocumentView, OrderView, ProductView, UserView};
 
 #[derive(Debug, Clone)]
 pub struct Principal {
@@ -13,6 +13,15 @@ pub struct Principal {
     pub role: sklad_domain::Role,
     pub session_id: Uuid,
     pub csrf_hash: Vec<u8>,
+    pub api_token_id: Option<Uuid>,
+    pub api_scopes: Vec<String>,
+    pub offline_device_id: Option<Uuid>,
+}
+
+impl Principal {
+    pub fn is_api(&self) -> bool {
+        self.api_token_id.is_some()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -58,6 +67,8 @@ pub struct ProductCreateInput {
     pub article: String,
     pub category_id: Uuid,
     pub brand_id: Option<Uuid>,
+    #[serde(default)]
+    pub name: Option<String>,
     pub model: String,
     pub attributes: Option<Value>,
     pub purchase_price: Decimal,
@@ -70,6 +81,8 @@ pub struct ProductUpdateInput {
     pub article: String,
     pub category_id: Uuid,
     pub brand_id: Option<Uuid>,
+    #[serde(default)]
+    pub name: Option<String>,
     pub model: String,
     pub attributes: Option<Value>,
     pub purchase_price: Decimal,
@@ -127,7 +140,14 @@ pub struct WriteoffInput {
 
 #[derive(Debug, Deserialize)]
 pub struct SaleInput {
-    pub register_id: Uuid,
+    #[serde(default)]
+    pub register_id: Option<Uuid>,
+    #[serde(default)]
+    pub warehouse_id: Option<Uuid>,
+    #[serde(default)]
+    pub payment_method: Option<String>,
+    #[serde(default)]
+    pub payment_note: Option<String>,
     pub lines: Vec<QtyLineInput>,
 }
 
@@ -135,4 +155,82 @@ pub struct SaleInput {
 pub struct PostDocumentResult {
     pub document: DocumentView,
     pub replayed: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateApiTokenInput {
+    pub name: String,
+    pub scopes: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CreateApiTokenResult {
+    pub token: String,
+    pub api_token: ApiTokenView,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReorderImagesInput {
+    pub image_ids: Vec<Uuid>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateOrderInput {
+    pub warehouse_id: Uuid,
+    pub external_ref: Option<String>,
+    pub comment: Option<String>,
+    pub payment_method: Option<String>,
+    pub payment_note: Option<String>,
+    pub lines: Vec<QtyLineInput>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FulfillOrderInput {
+    pub payment_method: String,
+    pub payment_note: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OrderResult {
+    pub order: OrderView,
+    pub replayed: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct OfflineSyncOpInput {
+    pub client_op_id: Uuid,
+    pub sequence: i64,
+    pub kind: String,
+    pub occurred_at: chrono::DateTime<chrono::Utc>,
+    pub payload: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OfflineSyncInput {
+    pub device_id: Uuid,
+    pub device_kind: String,
+    pub label: Option<String>,
+    pub ops: Vec<OfflineSyncOpInput>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OfflineSyncOpResult {
+    pub client_op_id: Uuid,
+    pub sequence: i64,
+    pub status: String,
+    pub document_id: Option<Uuid>,
+    pub error_code: Option<String>,
+    pub error_detail: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OfflineSyncResult {
+    pub results: Vec<OfflineSyncOpResult>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SearchProductResult {
+    #[serde(flatten)]
+    pub product: ProductView,
+    pub available_qty: Option<i64>,
 }

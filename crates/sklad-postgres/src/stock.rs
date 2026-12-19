@@ -20,6 +20,11 @@ pub struct NewDocument {
     pub request_hash: Vec<u8>,
     pub created_by_user_id: Option<Uuid>,
     pub telegram_user_id: Option<i64>,
+    pub api_token_id: Option<Uuid>,
+    pub order_id: Option<Uuid>,
+    pub payment_method: Option<&'static str>,
+    pub payment_note: Option<String>,
+    pub client_device_id: Option<Uuid>,
     pub occurred_at: DateTime<Utc>,
 }
 
@@ -32,6 +37,9 @@ struct DocumentHeadRow {
     source: String,
     offline: bool,
     created_by_user_id: Option<Uuid>,
+    order_id: Option<Uuid>,
+    payment_method: Option<String>,
+    payment_note: Option<String>,
     occurred_at: DateTime<Utc>,
     created_at: DateTime<Utc>,
 }
@@ -155,8 +163,9 @@ pub async fn insert_document_head(
     sqlx::query_scalar(
         "INSERT INTO stock_documents
             (id, kind, warehouse_id, register_id, source, offline, actor_scope,
-             idempotency_key, request_hash, created_by_user_id, telegram_user_id, occurred_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+             idempotency_key, request_hash, created_by_user_id, telegram_user_id,
+             api_token_id, order_id, payment_method, payment_note, client_device_id, occurred_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
          ON CONFLICT (actor_scope, idempotency_key) DO NOTHING
          RETURNING id",
     )
@@ -171,6 +180,11 @@ pub async fn insert_document_head(
     .bind(&doc.request_hash)
     .bind(doc.created_by_user_id)
     .bind(doc.telegram_user_id)
+    .bind(doc.api_token_id)
+    .bind(doc.order_id)
+    .bind(doc.payment_method)
+    .bind(&doc.payment_note)
+    .bind(doc.client_device_id)
     .bind(doc.occurred_at)
     .fetch_optional(conn)
     .await
@@ -253,7 +267,7 @@ pub async fn load_document(
 ) -> Result<Option<DocumentView>, sqlx::Error> {
     let Some(head) = sqlx::query_as::<_, DocumentHeadRow>(
         "SELECT id, kind, warehouse_id, register_id, source, offline, created_by_user_id,
-                occurred_at, created_at
+                order_id, payment_method, payment_note, occurred_at, created_at
          FROM stock_documents WHERE id = $1",
     )
     .bind(id)
@@ -287,6 +301,9 @@ pub async fn load_document(
         register_id: head.register_id,
         source: head.source,
         offline: head.offline,
+        order_id: head.order_id,
+        payment_method: head.payment_method,
+        payment_note: head.payment_note,
         created_by_user_id: head.created_by_user_id,
         occurred_at: head.occurred_at,
         created_at: head.created_at,
@@ -339,7 +356,7 @@ pub async fn stock_balances(
     sqlx::query_as::<_, StockBalanceView>(
         "SELECT sw.product_id, p.article, p.model, c.name AS category_name,
                 b.name AS brand_name, sw.warehouse_id, w.name AS warehouse_name,
-                sw.on_hand_qty, sw.available_qty, sw.register_qty,
+                sw.on_hand_qty, sw.available_qty, sw.register_qty, sw.order_qty,
                 p.purchase_price, p.retail_price
          FROM stock_by_warehouse sw
          JOIN products p ON p.id = sw.product_id
@@ -382,4 +399,29 @@ pub async fn list_movements(
     .bind(limit)
     .fetch_all(conn)
     .await
+}
+
+pub async fn order_location(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar("SELECT id FROM stock_locations WHERE order_id = $1 AND kind = 'order'")
+        .bind(order_id)
+        .fetch_optional(conn)
+        .await
+}
+
+pub async fn insert_order_location(
+    conn: &mut PgConnection,
+    id: Uuid,
+    warehouse_id: Uuid,
+    order_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT sklad_create_order_location($1, $2, $3)")
+        .bind(id)
+        .bind(warehouse_id)
+        .bind(order_id)
+        .execute(conn)
+        .await?;
+    Ok(())
 }

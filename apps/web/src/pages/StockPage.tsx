@@ -47,7 +47,7 @@ export function StockPage({ user }: { user: Me }) {
       positions: products.size,
       onHand: items.reduce((sum, item) => sum + item.on_hand_qty, 0),
       available: items.reduce((sum, item) => sum + item.available_qty, 0),
-      register: items.reduce((sum, item) => sum + item.register_qty, 0),
+      orders: items.reduce((sum, item) => sum + item.order_qty, 0),
     };
   }, [items]);
 
@@ -87,8 +87,8 @@ export function StockPage({ user }: { user: Me }) {
         cell: (info) => <Qty value={Number(info.getValue())} />,
       },
       {
-        accessorKey: "register_qty",
-        header: "Резерв касс",
+        accessorKey: "order_qty",
+        header: "Резерв заказов",
         cell: (info) => <Qty value={Number(info.getValue())} />,
       },
       {
@@ -116,7 +116,7 @@ export function StockPage({ user }: { user: Me }) {
           <h2>Остатки</h2>
           <p>
             Текущий баланс по складам. Наличие — всё, что лежит на складе; доступно — можно
-            продать онлайн; резерв касс — выведено под офлайн-продажи.
+            продать; резерв заказов — зарезервировано под конкретные заказы.
           </p>
         </div>
         <div className="page-actions">
@@ -147,8 +147,8 @@ export function StockPage({ user }: { user: Me }) {
           <span className="hint">единиц</span>
         </div>
         <div className="summary-item">
-          <span className="label">Резерв касс</span>
-          <strong className="value">{summary.register}</strong>
+          <span className="label">Резерв заказов</span>
+          <strong className="value">{summary.orders}</strong>
           <span className="hint">единиц</span>
         </div>
       </div>

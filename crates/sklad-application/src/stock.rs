@@ -152,7 +152,7 @@ impl Service {
         } else {
             None
         };
-        if !principal.role.can(Permission::PurchasePriceRead) {
+        if principal.is_api() || !principal.role.can(Permission::PurchasePriceRead) {
             for item in &mut items {
                 item.purchase_price = None;
             }
@@ -248,13 +248,18 @@ impl Service {
         let key = validate_idempotency_key(idempotency_key)?;
         let prepared = prepare_qty_lines(&input.lines)?;
         let hash = request_hash("writeoff", input.warehouse_id, None, &prepared)?;
+        let source = if principal.offline_device_id.is_some() {
+            "offline"
+        } else {
+            "backoffice"
+        };
         self.post_document(
             principal,
             &key,
             "writeoff",
             input.warehouse_id,
             None,
-            "backoffice",
+            source,
             hash,
             prepared,
         )
@@ -271,16 +276,53 @@ impl Service {
         let key = validate_idempotency_key(idempotency_key)?;
         let mut prepared = prepare_qty_lines(&input.lines)?;
 
+        let payment_method = parse_payment_method(input.payment_method.as_deref())?;
+        let payment_note = match input.payment_note {
+            Some(value) => {
+                let value = value.trim();
+                if value.chars().count() > 2000 {
+                    return Err(ServiceError::field(
+                        "payment_note",
+                        "не более 2000 символов",
+                    ));
+                }
+                (!value.is_empty()).then(|| value.to_owned())
+            }
+            None => None,
+        };
         let mut tx = self.db.pool.begin().await?;
-        let register = repo::get_register(&mut tx, input.register_id)
-            .await?
-            .ok_or_else(|| ServiceError::not_found("Касса не найдена"))?;
-        if !register.is_active {
-            return Err(ServiceError::conflict(
-                "register_inactive",
-                "Касса отключена",
+        let (warehouse_id, register_id, source) = if let Some(register_id) = input.register_id {
+            let register = repo::get_register(&mut tx, register_id)
+                .await?
+                .ok_or_else(|| ServiceError::not_found("Касса не найдена"))?;
+            if !register.is_active {
+                return Err(ServiceError::conflict(
+                    "register_inactive",
+                    "Касса отключена",
+                ));
+            }
+            (register.warehouse_id, Some(register.id), "pos")
+        } else if let Some(warehouse_id) = input.warehouse_id {
+            if repo::available_location(&mut tx, warehouse_id)
+                .await?
+                .is_none()
+            {
+                return Err(ServiceError::not_found("Склад не найден"));
+            }
+            let source = if principal.offline_device_id.is_some() {
+                "offline"
+            } else if principal.is_api() {
+                "api"
+            } else {
+                "web"
+            };
+            (warehouse_id, None, source)
+        } else {
+            return Err(ServiceError::field(
+                "warehouse_id",
+                "укажите склад (или кассу для старого запроса)",
             ));
-        }
+        };
         for line in &mut prepared {
             let price = repo::product_retail_price(&mut tx, line.product_id)
                 .await?
@@ -293,18 +335,22 @@ impl Service {
             line.unit_price = Some(price);
             line.line_total = Some(total);
         }
-        let hash = request_hash("sale", register.warehouse_id, Some(register.id), &prepared)?;
+        let hash = request_hash("sale", warehouse_id, register_id, &prepared)?;
         let doc_id = self
             .insert_document_tx(
                 &mut tx,
                 principal,
                 &key,
                 "sale",
-                register.warehouse_id,
-                Some(register.id),
-                "pos",
+                warehouse_id,
+                register_id,
+                source,
                 &hash,
                 &prepared,
+                payment_method,
+                payment_note.as_deref(),
+                principal.offline_device_id.is_some(),
+                principal.offline_device_id,
             )
             .await?;
 
@@ -358,6 +404,10 @@ impl Service {
                 source,
                 &hash,
                 &prepared,
+                None,
+                None,
+                principal.offline_device_id.is_some(),
+                principal.offline_device_id,
             )
             .await?;
         match outcome {
@@ -392,21 +442,33 @@ impl Service {
         source: &'static str,
         hash: &[u8],
         prepared: &[PreparedLine],
+        payment_method: Option<&'static str>,
+        payment_note: Option<&str>,
+        offline: bool,
+        client_device_id: Option<Uuid>,
     ) -> Result<InsertOutcome, ServiceError> {
         let document_id = new_id();
-        let actor_scope = format!("user:{}", principal.user_id);
+        let actor_scope = match principal.api_token_id {
+            Some(token_id) => format!("token:{token_id}"),
+            None => format!("user:{}", principal.user_id),
+        };
         let doc = repo::NewDocument {
             id: document_id,
             kind,
             warehouse_id,
             register_id,
             source,
-            offline: false,
+            offline,
             actor_scope: actor_scope.clone(),
             idempotency_key: key.to_owned(),
             request_hash: hash.to_vec(),
             created_by_user_id: Some(principal.user_id),
             telegram_user_id: None,
+            api_token_id: principal.api_token_id,
+            order_id: None,
+            payment_method,
+            payment_note: payment_note.map(str::to_owned),
+            client_device_id,
             occurred_at: now(),
         };
         let inserted = repo::insert_document_head(tx, &doc).await?;
@@ -669,4 +731,17 @@ fn request_hash(
     let bytes = serde_json::to_vec(&envelope)
         .map_err(|_| ServiceError::internal("Не удалось вычислить хеш запроса"))?;
     Ok(sha256(&bytes))
+}
+
+fn parse_payment_method(value: Option<&str>) -> Result<Option<&'static str>, ServiceError> {
+    match value {
+        None => Ok(None),
+        Some("cash") => Ok(Some("cash")),
+        Some("crypto") => Ok(Some("crypto")),
+        Some("other") => Ok(Some("other")),
+        Some(_) => Err(ServiceError::field(
+            "payment_method",
+            "допустимо cash, crypto или other",
+        )),
+    }
 }

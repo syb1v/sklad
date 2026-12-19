@@ -48,6 +48,10 @@ impl Role {
                     | SaleCreate
                     | SalesReadAll
                     | SalesReadOwn
+                    | OrdersRead
+                    | OrdersWrite
+                    | OrderFulfill
+                    | OfflineSync
             ),
             Role::Cashier => matches!(
                 permission,
@@ -57,6 +61,9 @@ impl Role {
                     | StockRead
                     | SaleCreate
                     | SalesReadOwn
+                    | OrdersRead
+                    | OrderFulfill
+                    | OfflineSync
             ),
             Role::Storekeeper => matches!(
                 permission,
@@ -69,6 +76,8 @@ impl Role {
                     | LedgerRead
                     | ReceiptCreate
                     | WriteoffCreate
+                    | OrdersRead
+                    | OfflineSync
             ),
         }
     }
@@ -113,6 +122,11 @@ pub enum Permission {
     SaleCreate,
     SalesReadAll,
     SalesReadOwn,
+    OrdersRead,
+    OrdersWrite,
+    OrderFulfill,
+    OfflineSync,
+    ApiTokensManage,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -185,6 +199,11 @@ mod tests {
             (Permission::SaleCreate, [true, true, true, false]),
             (Permission::SalesReadAll, [true, true, false, false]),
             (Permission::SalesReadOwn, [true, true, true, false]),
+            (Permission::OrdersRead, [true, true, true, true]),
+            (Permission::OrdersWrite, [true, true, false, false]),
+            (Permission::OrderFulfill, [true, true, true, false]),
+            (Permission::OfflineSync, [true, true, true, true]),
+            (Permission::ApiTokensManage, [true, false, false, false]),
         ];
         for (permission, expected) in rows {
             for (role, expected) in Role::ALL.into_iter().zip(expected) {

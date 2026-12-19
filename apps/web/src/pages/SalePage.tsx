@@ -10,10 +10,12 @@ import {
   newIdempotencyKey,
   type Page,
   type Product,
-  type Register,
+  type SearchProductResult,
   type StockDocument,
+  type Warehouse,
 } from "../api";
 import { DataTable, ErrorBanner, Icon, Notice } from "../components";
+import { enqueueOffline, getCachedCatalog, isNetworkError, offlineSearch } from "../offline";
 import { useHidScanner } from "../useHidScanner";
 
 interface CartLine {
@@ -22,17 +24,23 @@ interface CartLine {
 }
 
 export function SalePage() {
-  const [registers, setRegisters] = useState<Register[]>([]);
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [sales, setSales] = useState<StockDocument[]>([]);
-  const [registerId, setRegisterId] = useState("");
+  const [warehouseId, setWarehouseId] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState("cash");
+  const [paymentNote, setPaymentNote] = useState("");
   const [manualProductId, setManualProductId] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<SearchProductResult[]>([]);
+  const [searching, setSearching] = useState(false);
   const [lines, setLines] = useState<CartLine[]>([]);
   const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey());
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const scanInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const inFlight = useRef(new Set<string>());
 
   const focusScan = useCallback(() => {
@@ -47,16 +55,26 @@ export function SalePage() {
   const load = useCallback(async () => {
     setError(null);
     try {
-      const [registerList, productPage] = await Promise.all([
-        api<Register[]>("/registers"),
+      const [warehouseList, productPage] = await Promise.all([
+        api<Warehouse[]>("/warehouses"),
         api<Page<Product>>("/products?limit=200"),
       ]);
-      const activeRegisters = registerList.filter((register) => register.is_active);
-      setRegisters(activeRegisters);
+      const active = warehouseList.filter((warehouse) => warehouse.is_active);
+      setWarehouses(active);
       setProducts(productPage.items);
-      setRegisterId((current) => current || activeRegisters[0]?.id || "");
+      setWarehouseId((current) => current || active[0]?.id || "");
       await loadSales();
     } catch (err) {
+      if (isNetworkError(err)) {
+        const cached = await getCachedCatalog();
+        if (cached.warehouses.length > 0 || cached.products.length > 0) {
+          setWarehouses(cached.warehouses);
+          setProducts(cached.products);
+          setWarehouseId((current) => current || cached.warehouses[0]?.id || "");
+          setNotice("Нет сети: работаем с офлайн-кэшем каталога");
+          return;
+        }
+      }
       setError(errorText(err));
     }
   }, [loadSales]);
@@ -68,14 +86,40 @@ export function SalePage() {
 
   useEffect(() => {
     setIdempotencyKey(newIdempotencyKey());
-  }, [registerId, lines]);
+  }, [warehouseId, lines, paymentMethod, paymentNote]);
 
   useEffect(() => {
-    focusScan();
-  }, [registerId, focusScan]);
+    const query = searchQuery.trim();
+    if (!query || query.length < 2) {
+      setSearchResults([]);
+      setSearching(false);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setSearching(true);
+      const params = new URLSearchParams({ q: query, limit: "8" });
+      if (warehouseId) params.set("warehouse_id", warehouseId);
+      api<SearchProductResult[]>(`/products/search?${params}`)
+        .then((results) => {
+          if (!cancelled) setSearchResults(results);
+        })
+        .catch(async () => {
+          const results = await offlineSearch(query, warehouseId, 8);
+          if (!cancelled) setSearchResults(results);
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, warehouseId]);
 
   const addProduct = useCallback(
-    (product: Product) => {
+    (product: Product, focus = true) => {
       setLines((current) => {
         const existing = current.find((line) => line.product.id === product.id);
         if (existing) {
@@ -85,8 +129,9 @@ export function SalePage() {
         }
         return [...current, { product, qty: 1 }];
       });
-      setNotice(`${product.article} · ${product.model} — добавлен`);
-      focusScan();
+      setError(null);
+      setNotice(`${product.article} · ${product.name} — добавлен`);
+      if (focus) focusScan();
     },
     [focusScan],
   );
@@ -101,7 +146,7 @@ export function SalePage() {
         const product = await api<Product>(`/barcodes/${encodeURIComponent(code)}`);
         addProduct(product);
         if (source === "manual") {
-          setNotice(`${product.article} · ${product.model} — добавлен (ручной ввод)`);
+          setNotice(`${product.article} · ${product.name} — добавлен (ручной ввод)`);
         }
       } catch (err) {
         setError(`Штрихкод ${code}: ${errorText(err)}`);
@@ -150,8 +195,8 @@ export function SalePage() {
   async function checkout() {
     setError(null);
     setNotice(null);
-    if (!registerId) {
-      setError("Выберите кассу");
+    if (!warehouseId) {
+      setError("Выберите склад");
       return;
     }
     if (lines.length === 0) {
@@ -163,15 +208,34 @@ export function SalePage() {
       const doc = await api<StockDocument>("/sales", {
         idempotencyKey,
         body: {
-          register_id: registerId,
+          warehouse_id: warehouseId,
+          payment_method: paymentMethod,
+          payment_note: paymentNote.trim() || null,
           lines: lines.map((line) => ({ product_id: line.product.id, qty: line.qty })),
         },
       });
-      setNotice(`Продажа ${doc.id.slice(0, 8)} проведена на ${formatMoney(doc.total)} ₽`);
+      setNotice(
+        `Продажа ${doc.id.slice(0, 8)} проведена на ${formatMoney(doc.total)} ₽ (${paymentMethod})`,
+      );
       setLines([]);
+      setPaymentNote("");
       await loadSales();
     } catch (err) {
-      setError(errorText(err));
+      if (isNetworkError(err)) {
+        const op = await enqueueOffline("sale", {
+          warehouse_id: warehouseId,
+          payment_method: paymentMethod,
+          payment_note: paymentNote.trim() || null,
+          lines: lines.map((line) => ({ product_id: line.product.id, qty: line.qty })),
+        });
+        setNotice(
+          `Нет сети: продажа поставлена в офлайн-очередь (#${op.sequence}). Она синхронизируется автоматически; при нехватке остатка сервер её отклонит.`,
+        );
+        setLines([]);
+        setPaymentNote("");
+      } else {
+        setError(errorText(err));
+      }
     } finally {
       setBusy(false);
       focusScan();
@@ -183,7 +247,9 @@ export function SalePage() {
       {
         accessorKey: "created_at",
         header: "Дата",
-        cell: (info) => <span className="mono">{formatDateTime(String(info.getValue() ?? ""))}</span>,
+        cell: (info) => (
+          <span className="mono">{formatDateTime(String(info.getValue() ?? ""))}</span>
+        ),
       },
       {
         id: "contents",
@@ -196,6 +262,7 @@ export function SalePage() {
               <div>{first ? `${first.article} · ${first.model}` : "—"}</div>
               <div className="cell-sub">
                 {row.original.lines.length} поз. · {qty} шт.
+                {row.original.payment_method ? ` · ${row.original.payment_method}` : ""}
               </div>
             </>
           );
@@ -205,7 +272,9 @@ export function SalePage() {
         accessorKey: "total",
         header: "Сумма",
         cell: (info) => (
-          <span className="mono">{formatMoney(info.getValue() as string | undefined)} ₽</span>
+          <span className="mono">
+            {formatMoney(info.getValue() as string | undefined)} ₽
+          </span>
         ),
       },
     ],
@@ -218,8 +287,8 @@ export function SalePage() {
         <div>
           <h2>Продажа</h2>
           <p>
-            Касса онлайн: отсканируйте штрихкод или добавьте товар вручную. Цена берётся из
-            карточки товара на сервере.
+            Быстрый поиск по названию или артикулу, сканирование штрихкода, оплата наличными
+            или криптой. Цена берётся из карточки товара на сервере.
           </p>
         </div>
       </div>
@@ -230,7 +299,7 @@ export function SalePage() {
       <div className="pos-layout">
         <div className="stack">
           <section className="panel">
-            <div className="panel-body">
+            <div className="panel-body stack">
               <div className="scan-box" onClick={() => scanInputRef.current?.focus()}>
                 <Icon name="scan" size={24} />
                 <input
@@ -244,9 +313,56 @@ export function SalePage() {
                 />
               </div>
               <div className="scan-hint">
-                HID-сканер определяется по скорости ввода. Повторный код в течение 500 мс
-                игнорируется. Enter в поле не отправляет форму.
+                Штрихкоды — дополнительный быстрый способ. Основной поиск — по названию и
+                артикулу ниже.
               </div>
+              <label className="field">
+                <span>Быстрый поиск товара</span>
+                <div className="search-box">
+                  <Icon name="product" />
+                  <input
+                    ref={searchInputRef}
+                    className="input"
+                    value={searchQuery}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                    placeholder="Название, модель или артикул — начните вводить"
+                    autoComplete="off"
+                  />
+                </div>
+              </label>
+              {(searching || searchResults.length > 0) && (
+                <div className="search-results">
+                  {searching && <div className="muted">Ищем…</div>}
+                  {!searching && searchResults.length === 0 && (
+                    <div className="muted">Ничего не найдено.</div>
+                  )}
+                  {searchResults.map((result) => (
+                    <button
+                      type="button"
+                      className="search-result"
+                      key={result.id}
+                      onClick={() => {
+                        addProduct(result, false);
+                        setSearchQuery("");
+                        setSearchResults([]);
+                      }}
+                    >
+                      <span>
+                        <strong>{result.name}</strong>
+                        <span className="cell-sub">
+                          {result.article} · {result.model}
+                        </span>
+                      </span>
+                      <span className="search-result-side">
+                        <span className="mono">{formatMoney(result.retail_price)} ₽</span>
+                        {result.available_qty !== null && (
+                          <span className="cell-sub">остаток {result.available_qty}</span>
+                        )}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </section>
 
@@ -271,7 +387,7 @@ export function SalePage() {
                     {lines.length === 0 ? (
                       <tr>
                         <td colSpan={5} className="table-empty">
-                          Отсканируйте штрихкод, чтобы добавить товар.
+                          Найдите товар по названию/артикулу или отсканируйте штрихкод.
                         </td>
                       </tr>
                     ) : (
@@ -281,9 +397,9 @@ export function SalePage() {
                         return (
                           <tr key={line.product.id}>
                             <td>
-                              <div className="cell-title">{line.product.model}</div>
+                              <div className="cell-title">{line.product.name}</div>
                               <div className="cell-sub mono">
-                                {line.product.article}
+                                {line.product.article} · {line.product.model}
                                 {line.product.barcodes[0]
                                   ? ` · ${line.product.barcodes[0]}`
                                   : ""}
@@ -333,26 +449,55 @@ export function SalePage() {
         <aside className="panel" style={{ position: "sticky", top: 82 }}>
           <div className="panel-body stack">
             <label className="field">
-              <span>Касса</span>
+              <span>Склад</span>
               <select
                 className="select"
-                value={registerId}
+                value={warehouseId}
                 onChange={(event) => {
-                  setRegisterId(event.target.value);
+                  setWarehouseId(event.target.value);
                   setLines([]);
                 }}
               >
-                <option value="">Выберите кассу</option>
-                {registers.map((register) => (
-                  <option key={register.id} value={register.id}>
-                    {register.name}
+                <option value="">Выберите склад</option>
+                {warehouses.map((warehouse) => (
+                  <option key={warehouse.id} value={warehouse.id}>
+                    {warehouse.name}
                   </option>
                 ))}
               </select>
             </label>
 
+            <label className="field">
+              <span>Оплата</span>
+              <div className="segmented">
+                {[
+                  ["cash", "Наличные"],
+                  ["crypto", "Крипта"],
+                  ["other", "Другое"],
+                ].map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={paymentMethod === value ? "active" : ""}
+                    onClick={() => setPaymentMethod(value)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </label>
+            <label className="field">
+              <span>Комментарий к оплате</span>
+              <input
+                className="input"
+                value={paymentNote}
+                onChange={(event) => setPaymentNote(event.target.value)}
+                placeholder="Необязательно"
+              />
+            </label>
+
             <div className="field">
-              <span>Добавить без сканера</span>
+              <span>Добавить вручную из каталога</span>
               <div style={{ display: "flex", gap: 8 }}>
                 <select
                   className="select"
@@ -362,7 +507,7 @@ export function SalePage() {
                   <option value="">Выберите товар</option>
                   {products.map((product) => (
                     <option key={product.id} value={product.id}>
-                      {product.article} · {product.model}
+                      {product.article} · {product.name}
                     </option>
                   ))}
                 </select>
@@ -385,14 +530,14 @@ export function SalePage() {
               className="button button-primary"
               type="button"
               onClick={() => void checkout()}
-              disabled={busy || lines.length === 0 || !registerId}
+              disabled={busy || lines.length === 0 || !warehouseId}
               style={{ width: "100%", minHeight: 46 }}
             >
               {busy ? "Проводим…" : "Провести продажу"}
             </button>
             <div className="pos-tip">
-              Повторная отправка защищена ключом идемпотентности. Нехватка остатка откатит
-              продажу целиком.
+              Повторная отправка защищена ключом идемпотентности. Без сети продажа попадёт в
+              офлайн-очередь; сервер может отклонить её при нехватке остатка.
             </div>
           </div>
         </aside>

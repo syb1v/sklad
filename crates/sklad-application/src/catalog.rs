@@ -166,6 +166,7 @@ impl Service {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn list_products(
         &self,
         principal: &Principal,
@@ -174,6 +175,7 @@ impl Service {
         brand_id: Option<Uuid>,
         cursor: Option<&str>,
         limit: Option<i64>,
+        include_images: bool,
     ) -> Result<Page<ProductView>, ServiceError> {
         self.require(principal, Permission::CatalogRead)?;
         let limit = normalize_limit(limit)?;
@@ -214,8 +216,49 @@ impl Service {
         };
         for item in &mut items {
             self.redact_product(principal, item);
+            if include_images {
+                item.images = repo::list_product_images(&mut conn, item.id).await?;
+            }
         }
         Ok(Page { items, next_cursor })
+    }
+
+    pub async fn search_products(
+        &self,
+        principal: &Principal,
+        query: &str,
+        warehouse_id: Option<Uuid>,
+        limit: Option<i64>,
+    ) -> Result<Vec<crate::SearchProductResult>, ServiceError> {
+        self.require(principal, Permission::CatalogRead)?;
+        let query = query.trim();
+        if query.is_empty() {
+            return Err(ServiceError::field(
+                "q",
+                "строка поиска не должна быть пустой",
+            ));
+        }
+        let limit = normalize_limit(limit)?.min(50);
+        let mut conn = self.db.pool.acquire().await?;
+        let ids = repo::search_product_ids(&mut conn, query, limit).await?;
+        let mut results = Vec::with_capacity(ids.len());
+        for id in ids {
+            let Some(mut product) = repo::get_product(&mut conn, id).await? else {
+                continue;
+            };
+            let available_qty = match warehouse_id {
+                Some(warehouse_id) => {
+                    repo::available_qty_at_warehouse(&mut conn, id, warehouse_id).await?
+                }
+                None => None,
+            };
+            self.redact_product(principal, &mut product);
+            results.push(crate::SearchProductResult {
+                product,
+                available_qty,
+            });
+        }
+        Ok(results)
     }
 
     pub async fn get_product(
@@ -254,6 +297,11 @@ impl Service {
     ) -> Result<ProductView, ServiceError> {
         self.require(principal, Permission::CatalogWrite)?;
         let article = validate_name("article", &input.article, 64)?;
+        let name = validate_name(
+            "name",
+            input.name.as_deref().unwrap_or(input.model.as_str()),
+            256,
+        )?;
         let model = validate_name("model", &input.model, 256)?;
         let purchase_price = validate_price("purchase_price", input.purchase_price)?;
         let retail_price = validate_price("retail_price", input.retail_price)?;
@@ -283,6 +331,7 @@ impl Service {
             article,
             category_id: input.category_id,
             brand_id: input.brand_id,
+            name,
             model,
             attributes,
             purchase_price,
@@ -311,9 +360,14 @@ impl Service {
         let attributes = validate_attributes_object(input.attributes)?;
 
         let mut tx = self.db.pool.begin().await?;
-        if repo::get_product(&mut tx, product_id).await?.is_none() {
-            return Err(ServiceError::not_found("Товар не найден"));
-        }
+        let current = repo::get_product(&mut tx, product_id)
+            .await?
+            .ok_or_else(|| ServiceError::not_found("Товар не найден"))?;
+        let name = validate_name(
+            "name",
+            input.name.as_deref().unwrap_or(current.name.as_str()),
+            256,
+        )?;
         let category = repo::get_category(&mut tx, input.category_id)
             .await?
             .ok_or_else(|| ServiceError::field("category_id", "категория не найдена"))?;
@@ -328,6 +382,7 @@ impl Service {
             article,
             category_id: input.category_id,
             brand_id: input.brand_id,
+            name,
             model,
             attributes,
             purchase_price,
@@ -419,7 +474,7 @@ impl Service {
     }
 
     pub(crate) fn redact_product(&self, principal: &Principal, product: &mut ProductView) {
-        if !principal.role.can(Permission::PurchasePriceRead) {
+        if principal.is_api() || !principal.role.can(Permission::PurchasePriceRead) {
             product.purchase_price = None;
         }
     }

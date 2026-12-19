@@ -99,6 +99,7 @@ async fn setup() -> Harness {
                     article: (*article).into(),
                     category_id: category.id,
                     brand_id: None,
+                    name: Some(format!("Model {index}")),
                     model: format!("Model {index}"),
                     attributes: Some(json!({})),
                     purchase_price: "100.00".parse().unwrap(),
@@ -378,4 +379,146 @@ async fn api_auth_idempotency_pagination_and_roles() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(err["code"], "forbidden");
+
+    // API token, search, orders and payment method over HTTP.
+    let (status, _, token_body) = send(
+        &app,
+        Method::POST,
+        "/api/v1/api-tokens",
+        Some(&admin_cookie),
+        Some(&admin_csrf),
+        None,
+        Some(json!({
+            "name": "Test bot",
+            "scopes": ["catalog:read", "orders:read", "orders:write"]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "token: {token_body}");
+    let token = token_body["token"].as_str().expect("token").to_owned();
+
+    let (status, _, found) = send_bearer(
+        &app,
+        Method::GET,
+        "/api/v1/products/search?q=API-001",
+        &token,
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "search: {found}");
+    assert_eq!(found.as_array().unwrap().len(), 1);
+    assert_eq!(found[0]["name"], "Model 0");
+    assert!(found[0].get("purchase_price").is_none());
+
+    let order_body = json!({
+        "warehouse_id": h.register.warehouse_id,
+        "external_ref": "TG-API-1",
+        "comment": "test order",
+        "lines": [{"product_id": h.product_id, "qty": 1}]
+    });
+    let (status, _, order) = send_bearer(
+        &app,
+        Method::POST,
+        "/api/v1/orders",
+        &token,
+        None,
+        Some("http-order-1"),
+        Some(order_body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "order: {order}");
+    assert_eq!(order["status"], "reserved");
+    let order_id = order["id"].as_str().unwrap().to_owned();
+    let (status, headers, replay) = send_bearer(
+        &app,
+        Method::POST,
+        "/api/v1/orders",
+        &token,
+        None,
+        Some("http-order-1"),
+        Some(order_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(replay["id"], order_id);
+    assert_eq!(
+        headers
+            .get("idempotency-replayed")
+            .and_then(|value| value.to_str().ok()),
+        Some("true")
+    );
+
+    let (status, _, fulfilled) = send_bearer(
+        &app,
+        Method::POST,
+        &format!("/api/v1/orders/{order_id}/fulfill"),
+        &token,
+        None,
+        None,
+        Some(json!({"payment_method": "crypto", "payment_note": "USDT"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "fulfill: {fulfilled}");
+    assert_eq!(fulfilled["status"], "fulfilled");
+    assert_eq!(fulfilled["payment_method"], "crypto");
+
+    let (status, _, orders) = send_bearer(
+        &app,
+        Method::GET,
+        "/api/v1/orders?limit=10",
+        &token,
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(orders["items"].as_array().unwrap().len(), 1);
+    assert_eq!(orders["items"][0]["status"], "fulfilled");
+}
+
+async fn send_bearer(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    token: &str,
+    csrf: Option<&str>,
+    idempotency: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, HeaderMap, Value) {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"));
+    if let Some(csrf) = csrf {
+        builder = builder.header("x-csrf-token", csrf);
+    }
+    if let Some(key) = idempotency {
+        builder = builder.header("idempotency-key", key);
+    }
+    let body = match body {
+        Some(value) => {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            Body::from(value.to_string())
+        }
+        None => Body::empty(),
+    };
+    let response = app
+        .clone()
+        .oneshot(builder.body(body).expect("request"))
+        .await
+        .expect("response");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = to_bytes(response.into_body(), 10 * 1024 * 1024)
+        .await
+        .expect("body");
+    let value = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).expect("json body")
+    };
+    (status, headers, value)
 }

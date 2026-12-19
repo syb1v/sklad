@@ -40,10 +40,10 @@ export function PlacesPage({ user }: { user: Me }) {
     <>
       <div className="page-head">
         <div>
-          <h2>Склады и кассы</h2>
+          <h2>Склады</h2>
           <p>
-            Склад — место хранения остатка. Касса привязана к складу и получает собственную
-            локацию для будущего офлайн-резерва.
+            Склад — место хранения остатка. Продажи, приход, списание и резервы заказов
+            привязаны к складу.
           </p>
         </div>
       </div>
@@ -56,17 +56,6 @@ export function PlacesPage({ user }: { user: Me }) {
           canManage={canManage}
           onCreated={() => {
             setNotice("Склад создан");
-            void load();
-          }}
-          onError={setError}
-        />
-        <RegistersPanel
-          warehouses={warehouses}
-          registers={registers}
-          warehouseName={warehouseName}
-          canManage={canManage}
-          onCreated={() => {
-            setNotice("Касса создана");
             void load();
           }}
           onError={setError}

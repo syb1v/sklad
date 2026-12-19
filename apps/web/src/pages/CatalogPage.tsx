@@ -9,6 +9,7 @@ import {
   type Me,
   type Page,
   type Product,
+  type ProductImage,
 } from "../api";
 import { DataTable, ErrorBanner, Icon, Modal, Notice } from "../components";
 
@@ -28,7 +29,7 @@ export function CatalogPage({ user }: { user: Me }) {
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams({ limit: "200" });
+      const params = new URLSearchParams({ limit: "200", include_images: "true" });
       if (query.trim()) params.set("search", query.trim());
       const [page, cats, brandList] = await Promise.all([
         api<Page<Product>>(`/products?${params}`),
@@ -63,15 +64,27 @@ export function CatalogPage({ user }: { user: Me }) {
         cell: (info) => <span className="mono">{String(info.getValue() ?? "")}</span>,
       },
       {
-        id: "model",
+        id: "name",
         header: "Товар",
         cell: ({ row }) => (
-          <>
-            <div className="cell-title">{row.original.model}</div>
-            <div className="cell-sub">
-              {row.original.brand_name ?? "Без бренда"} · {row.original.category_name}
+          <div className="product-cell">
+            {row.original.images?.[0] ? (
+              <img
+                className="thumb"
+                src={`/api/v1/product-images/${row.original.images[0].id}`}
+                alt=""
+              />
+            ) : (
+              <span className="thumb thumb-empty">нет фото</span>
+            )}
+            <div>
+              <div className="cell-title">{row.original.name}</div>
+              <div className="cell-sub">
+                {row.original.model} · {row.original.brand_name ?? "Без бренда"} ·{" "}
+                {row.original.category_name}
+              </div>
             </div>
-          </>
+          </div>
         ),
       },
       {
@@ -238,7 +251,10 @@ function ProductForm({
   onSaved: () => void;
 }) {
   const [article, setArticle] = useState(product?.article ?? "");
+  const [productName, setProductName] = useState(product?.name ?? "");
   const [model, setModel] = useState(product?.model ?? "");
+  const [images, setImages] = useState<ProductImage[]>(product?.images ?? []);
+  const [uploading, setUploading] = useState(false);
   const [categoryId, setCategoryId] = useState(product?.category_id ?? categories[0]?.id ?? "");
   const [brandId, setBrandId] = useState(product?.brand_id ?? "");
   const [purchasePrice, setPurchasePrice] = useState(product?.purchase_price ?? "0.00");
@@ -249,6 +265,38 @@ function ProductForm({
   );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  async function uploadImage(file: File) {
+    if (!product) return;
+    setUploading(true);
+    setError(null);
+    try {
+      const form = new FormData();
+      form.append("file", file, file.name);
+      const image = await api<ProductImage>(`/products/${product.id}/images`, {
+        method: "POST",
+        body: form,
+      });
+      setImages((current) =>
+        [...current, image].sort((left, right) => left.position - right.position),
+      );
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function removeImage(imageId: string) {
+    if (!product) return;
+    setError(null);
+    try {
+      await api<void>(`/products/${product.id}/images/${imageId}`, { method: "DELETE" });
+      setImages((current) => current.filter((image) => image.id !== imageId));
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -275,6 +323,7 @@ function ProductForm({
           method: "PATCH",
           body: {
             article,
+            name: productName,
             category_id: categoryId,
             brand_id: brandId || null,
             model,
@@ -288,6 +337,7 @@ function ProductForm({
         await api<Product>("/products", {
           body: {
             article,
+            name: productName,
             category_id: categoryId,
             brand_id: brandId || null,
             model,
@@ -327,6 +377,15 @@ function ProductForm({
               onChange={(event) => setArticle(event.target.value)}
               required
               autoFocus
+            />
+          </label>
+          <label className="field">
+            <span>Название</span>
+            <input
+              className="input"
+              value={productName}
+              onChange={(event) => setProductName(event.target.value)}
+              required
             />
           </label>
           <label className="field">
@@ -410,6 +469,48 @@ function ProductForm({
             />
           </label>
         </div>
+        {product && (
+          <div className="image-editor">
+            <div className="image-editor-head">
+              <div>
+                <strong>Фотографии товара</strong>
+                <div className="cell-sub">До 10 изображений · JPEG, PNG или WebP · до 10 МБ</div>
+              </div>
+              <label className="button button-secondary button-small" style={{ cursor: "pointer" }}>
+                {uploading ? "Загружаем…" : "Добавить фото"}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  style={{ display: "none" }}
+                  disabled={uploading || images.length >= 10}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (file) void uploadImage(file);
+                  }}
+                />
+              </label>
+            </div>
+            <div className="image-grid">
+              {images.map((image) => (
+                <div className="image-tile" key={image.id}>
+                  <img src={`/api/v1/product-images/${image.id}`} alt="" />
+                  <div className="image-tile-foot">
+                    <span>#{image.position}</span>
+                    <button
+                      type="button"
+                      className="button button-ghost button-small"
+                      onClick={() => void removeImage(image.id)}
+                    >
+                      Удалить
+                    </button>
+                  </div>
+                </div>
+              ))}
+              {images.length === 0 && <div className="muted">Фотографий пока нет.</div>}
+            </div>
+          </div>
+        )}
         <div className="form-actions">
           <button className="button button-secondary" type="button" onClick={onClose}>
             Отмена

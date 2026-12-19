@@ -40,15 +40,46 @@ pub struct ProductView {
     pub category_name: String,
     pub brand_id: Option<Uuid>,
     pub brand_name: Option<String>,
+    pub name: String,
     pub model: String,
     pub attributes: serde_json::Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub purchase_price: Option<Decimal>,
     pub retail_price: Decimal,
     pub barcodes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ProductImageView>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub row_version: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct ProductImageView {
+    pub id: Uuid,
+    pub product_id: Uuid,
+    pub position: i16,
+    pub mime: String,
+    pub bytes: i64,
+    pub width: i32,
+    pub height: i32,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct ProductImageRecord {
+    pub id: Uuid,
+    pub product_id: Uuid,
+    pub position: i16,
+    pub original_key: String,
+    pub card_key: Option<String>,
+    pub thumb_key: Option<String>,
+    pub mime: String,
+    pub bytes: i64,
+    pub width: i32,
+    pub height: i32,
+    pub sha256: Vec<u8>,
+    pub created_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -86,6 +117,7 @@ pub struct StockBalanceView {
     pub on_hand_qty: i64,
     pub available_qty: i64,
     pub register_qty: i64,
+    pub order_qty: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub purchase_price: Option<Decimal>,
     pub retail_price: Decimal,
@@ -112,6 +144,12 @@ pub struct DocumentView {
     pub register_id: Option<Uuid>,
     pub source: String,
     pub offline: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payment_method: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payment_note: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_by_user_id: Option<Uuid>,
     pub occurred_at: DateTime<Utc>,
@@ -184,6 +222,56 @@ impl Source {
             Source::Pos => "pos",
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct OrderLineView {
+    pub line_no: i32,
+    pub product_id: Uuid,
+    pub article: String,
+    pub name: String,
+    pub model: String,
+    pub qty: i64,
+    pub unit_price: Decimal,
+    pub line_total: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrderView {
+    pub id: Uuid,
+    pub external_ref: Option<String>,
+    pub warehouse_id: Uuid,
+    pub status: String,
+    pub comment: Option<String>,
+    pub payment_method: Option<String>,
+    pub payment_note: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub row_version: i64,
+    pub lines: Vec<OrderLineView>,
+    pub total: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct ApiTokenView {
+    pub id: Uuid,
+    pub name: String,
+    pub prefix: String,
+    pub scopes: Vec<String>,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<DateTime<Utc>>,
+    pub last_used_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ApiTokenAuth {
+    pub token_id: Uuid,
+    pub scopes: Vec<String>,
+    pub created_by_user_id: Uuid,
+    pub login: String,
+    pub role: String,
+    pub is_active: bool,
 }
 
 #[derive(Debug, Clone)]

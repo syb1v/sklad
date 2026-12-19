@@ -1,21 +1,23 @@
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Multipart, Path, State};
 use axum::http::header::{self, HeaderMap};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sklad_application::PostDocumentResult;
 use sklad_application::error::ServiceError;
 use sklad_application::inputs::{
-    BarcodeInput, BrandInput, CategoryInput, CreateUserInput, LoginInput, ProductCreateInput,
-    ProductUpdateInput, ReceiptInput, RegisterCreateInput, SaleInput, UpdateUserInput,
-    WarehouseCreateInput, WarehouseUpdateInput, WriteoffInput,
+    BarcodeInput, BrandInput, CategoryInput, CreateApiTokenInput, CreateApiTokenResult,
+    CreateOrderInput, CreateUserInput, FulfillOrderInput, LoginInput, OfflineSyncInput,
+    OfflineSyncResult, ProductCreateInput, ProductUpdateInput, ReceiptInput, RegisterCreateInput,
+    ReorderImagesInput, SaleInput, SearchProductResult, UpdateUserInput, WarehouseCreateInput,
+    WarehouseUpdateInput, WriteoffInput,
 };
 use sklad_application::models::{
-    BrandView, CategoryView, DocumentView, MovementView, Page, ProductView, RegisterView,
-    StockBalanceView, UserView, WarehouseView,
+    ApiTokenView, BrandView, CategoryView, DocumentView, MovementView, OrderView, Page,
+    ProductImageView, ProductView, RegisterView, StockBalanceView, UserView, WarehouseView,
 };
+use sklad_application::{ImageFile, PostDocumentResult};
 use uuid::Uuid;
 
 use crate::AppState;
@@ -33,6 +35,22 @@ pub struct ProductsQuery {
     search: Option<String>,
     category_id: Option<Uuid>,
     brand_id: Option<Uuid>,
+    cursor: Option<String>,
+    limit: Option<i64>,
+    #[serde(default)]
+    include_images: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SearchQuery {
+    q: String,
+    warehouse_id: Option<Uuid>,
+    limit: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OrdersQuery {
+    status: Option<String>,
     cursor: Option<String>,
     limit: Option<i64>,
 }
@@ -271,6 +289,7 @@ pub async fn list_products(
             query.brand_id,
             query.cursor.as_deref(),
             query.limit,
+            query.include_images,
         )
         .await
         .map_err(ApiError)?;
@@ -637,4 +656,290 @@ fn clear_cookie(secure: bool) -> String {
         "sklad_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0{}",
         if secure { "; Secure" } else { "" }
     )
+}
+
+pub async fn search_products(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    ApiQuery(query): ApiQuery<SearchQuery>,
+) -> Result<Json<Vec<SearchProductResult>>, ApiError> {
+    let results = state
+        .service
+        .search_products(&principal, &query.q, query.warehouse_id, query.limit)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(results))
+}
+
+pub async fn list_api_tokens(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+) -> Result<Json<Vec<ApiTokenView>>, ApiError> {
+    Ok(Json(
+        state
+            .service
+            .list_api_tokens(&principal)
+            .await
+            .map_err(ApiError)?,
+    ))
+}
+
+pub async fn create_api_token(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    ApiJson(input): ApiJson<CreateApiTokenInput>,
+) -> Result<(StatusCode, Json<CreateApiTokenResult>), ApiError> {
+    let result = state
+        .service
+        .create_api_token(&principal, input)
+        .await
+        .map_err(ApiError)?;
+    Ok((StatusCode::CREATED, Json(result)))
+}
+
+pub async fn revoke_api_token(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiTokenView>, ApiError> {
+    Ok(Json(
+        state
+            .service
+            .revoke_api_token(&principal, id)
+            .await
+            .map_err(ApiError)?,
+    ))
+}
+
+pub async fn list_product_images(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<ProductImageView>>, ApiError> {
+    Ok(Json(
+        state
+            .service
+            .list_product_images(&principal, id)
+            .await
+            .map_err(ApiError)?,
+    ))
+}
+
+pub async fn upload_product_image(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    Path(id): Path<Uuid>,
+    mut multipart: Multipart,
+) -> Result<(StatusCode, Json<ProductImageView>), ApiError> {
+    let mut bytes: Option<Vec<u8>> = None;
+    let mut position: Option<i16> = None;
+    loop {
+        let field = multipart
+            .next_field()
+            .await
+            .map_err(|error| ApiError(ServiceError::validation(format!("multipart: {error}"))))?;
+        let Some(field) = field else { break };
+        let name = field.name().unwrap_or_default().to_owned();
+        match name.as_str() {
+            "file" => {
+                let data = field
+                    .bytes()
+                    .await
+                    .map_err(|error| ApiError(ServiceError::validation(error.to_string())))?;
+                bytes = Some(data.to_vec());
+            }
+            "position" => {
+                let text = field
+                    .text()
+                    .await
+                    .map_err(|error| ApiError(ServiceError::validation(error.to_string())))?;
+                if !text.trim().is_empty() {
+                    position = Some(text.trim().parse::<i16>().map_err(|_| {
+                        ApiError(ServiceError::field("position", "позиция от 1 до 10"))
+                    })?);
+                }
+            }
+            _ => {}
+        }
+    }
+    let bytes = bytes.ok_or_else(|| ApiError(ServiceError::field("file", "файл не передан")))?;
+    let image = state
+        .service
+        .upload_product_image(&principal, id, bytes, position)
+        .await
+        .map_err(ApiError)?;
+    Ok((StatusCode::CREATED, Json(image)))
+}
+
+pub async fn delete_product_image(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    Path((id, image_id)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .service
+        .delete_product_image(&principal, id, image_id)
+        .await
+        .map_err(ApiError)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn reorder_product_images(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    Path(id): Path<Uuid>,
+    ApiJson(input): ApiJson<ReorderImagesInput>,
+) -> Result<Json<Vec<ProductImageView>>, ApiError> {
+    Ok(Json(
+        state
+            .service
+            .reorder_product_images(&principal, id, input)
+            .await
+            .map_err(ApiError)?,
+    ))
+}
+
+pub async fn get_product_image(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    Path(image_id): Path<Uuid>,
+) -> Result<Response, ApiError> {
+    let file: ImageFile = state
+        .service
+        .get_product_image_file(&principal, image_id)
+        .await
+        .map_err(ApiError)?;
+    let etag = format!("\"{}\"", hex_bytes(&file.sha256));
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&file.mime).map_err(|_| ApiError(ServiceError::internal("MIME")))?,
+    );
+    headers.insert(
+        header::ETAG,
+        HeaderValue::from_str(&etag).map_err(|_| ApiError(ServiceError::internal("ETag")))?,
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=3600"),
+    );
+    Ok((headers, file.bytes).into_response())
+}
+
+fn hex_bytes(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+pub async fn create_order(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    headers: HeaderMap,
+    ApiJson(input): ApiJson<CreateOrderInput>,
+) -> Result<Response, ApiError> {
+    let key = idempotency_key(&headers)?;
+    let result = state
+        .service
+        .create_order(&principal, &key, input)
+        .await
+        .map_err(ApiError)?;
+    let muted = result.replayed;
+    let order = result.order;
+    let status = if muted {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    let mut out_headers = HeaderMap::new();
+    if muted {
+        out_headers.insert("idempotency-replayed", HeaderValue::from_static("true"));
+    }
+    Ok((status, out_headers, Json(order)).into_response())
+}
+
+pub async fn list_orders(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    ApiQuery(query): ApiQuery<OrdersQuery>,
+) -> Result<Json<Page<OrderView>>, ApiError> {
+    let page = state
+        .service
+        .list_orders(
+            &principal,
+            query.status.as_deref(),
+            query.cursor.as_deref(),
+            query.limit,
+        )
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(page))
+}
+
+pub async fn get_order(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<Json<OrderView>, ApiError> {
+    Ok(Json(
+        state
+            .service
+            .get_order(&principal, id)
+            .await
+            .map_err(ApiError)?,
+    ))
+}
+
+pub async fn cancel_order(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<Response, ApiError> {
+    let result = state
+        .service
+        .cancel_order(&principal, id)
+        .await
+        .map_err(ApiError)?;
+    let replayed = result.replayed;
+    let mut headers = HeaderMap::new();
+    if replayed {
+        headers.insert("idempotency-replayed", HeaderValue::from_static("true"));
+    }
+    Ok((StatusCode::OK, headers, Json(result.order)).into_response())
+}
+
+pub async fn fulfill_order(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    Path(id): Path<Uuid>,
+    ApiJson(input): ApiJson<FulfillOrderInput>,
+) -> Result<Response, ApiError> {
+    let result = state
+        .service
+        .fulfill_order(&principal, id, input)
+        .await
+        .map_err(ApiError)?;
+    let replayed = result.replayed;
+    let mut headers = HeaderMap::new();
+    if replayed {
+        headers.insert("idempotency-replayed", HeaderValue::from_static("true"));
+    }
+    Ok((StatusCode::OK, headers, Json(result.order)).into_response())
+}
+
+pub async fn offline_sync(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    ApiJson(input): ApiJson<OfflineSyncInput>,
+) -> Result<Json<OfflineSyncResult>, ApiError> {
+    Ok(Json(
+        state
+            .service
+            .sync_offline(&principal, input)
+            .await
+            .map_err(ApiError)?,
+    ))
 }

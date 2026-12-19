@@ -3,6 +3,9 @@ pub mod catalog;
 pub mod cursor;
 pub mod error;
 pub mod inputs;
+pub mod media;
+pub mod offline;
+pub mod orders;
 pub mod stock;
 
 use argon2::Argon2;
@@ -17,16 +20,28 @@ use uuid::Uuid;
 use crate::error::ServiceError;
 
 pub use crate::inputs::*;
+pub use crate::media::ImageFile;
 pub use sklad_postgres::models;
 
 #[derive(Clone)]
 pub struct Service {
     pub db: Db,
+    pub media_root: std::sync::Arc<std::path::PathBuf>,
 }
 
 impl Service {
     pub fn new(db: Db) -> Self {
-        Self { db }
+        Self {
+            db,
+            media_root: std::sync::Arc::new(std::path::PathBuf::from("./data/media")),
+        }
+    }
+
+    pub fn with_media_root(db: Db, media_root: impl Into<std::path::PathBuf>) -> Self {
+        Self {
+            db,
+            media_root: std::sync::Arc::new(media_root.into()),
+        }
     }
 
     pub fn require(
@@ -34,12 +49,17 @@ impl Service {
         principal: &Principal,
         permission: Permission,
     ) -> Result<(), ServiceError> {
+        if principal.is_api() && !api_scope_allows(&principal.api_scopes, permission) {
+            return Err(ServiceError::forbidden(format!(
+                "API-токен не имеет scope для {permission:?}"
+            )));
+        }
         if principal.role.can(permission) {
             Ok(())
         } else {
             Err(ServiceError::forbidden(format!(
-                "роль {} не имеет права {:?}",
-                principal.role, permission
+                "роль {} не имеет права {permission:?}",
+                principal.role
             )))
         }
     }
@@ -109,6 +129,35 @@ pub(crate) fn parse_role(value: &str) -> Result<Role, ServiceError> {
         .map_err(|_| ServiceError::field("role", "неизвестная роль"))
 }
 
+fn api_scope_allows(scopes: &[String], permission: Permission) -> bool {
+    let has = |scope: &str| scopes.iter().any(|value| value == scope);
+    match permission {
+        Permission::CatalogRead | Permission::WarehousesRead | Permission::StockRead => {
+            has("catalog:read") || has("stock:read") || has("offline:sync")
+        }
+        Permission::OrdersRead => has("orders:read") || has("orders:write") || has("offline:sync"),
+        Permission::OrdersWrite => has("orders:write"),
+        Permission::OrderFulfill | Permission::SaleCreate => {
+            has("orders:write") || has("sales:write") || has("offline:sync")
+        }
+        Permission::SalesReadAll => has("orders:read") || has("orders:write") || has("sales:write"),
+        Permission::WriteoffCreate => has("offline:sync"),
+        Permission::OfflineSync => has("offline:sync"),
+        Permission::PurchasePriceRead
+        | Permission::CatalogWrite
+        | Permission::LedgerRead
+        | Permission::ReceiptCreate
+        | Permission::RegisterTopup
+        | Permission::RegisterReturn
+        | Permission::UsersManage
+        | Permission::WarehousesManage
+        | Permission::RegistersManage
+        | Permission::RegistersRead
+        | Permission::SalesReadOwn
+        | Permission::ApiTokensManage => false,
+    }
+}
+
 pub(crate) fn encode_cursor<T: serde::Serialize>(value: &T) -> Result<String, ServiceError> {
     cursor::encode(value)
 }
@@ -139,4 +188,9 @@ pub(crate) struct StockCursor {
 #[derive(Debug, serde::Serialize, Deserialize)]
 pub(crate) struct MovementCursor {
     pub id: i64,
+}
+
+#[derive(Debug, serde::Serialize, Deserialize)]
+pub(crate) struct OrderCursor {
+    pub id: Uuid,
 }

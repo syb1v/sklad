@@ -3,6 +3,7 @@ pub mod extract;
 pub mod handlers;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{delete, get, patch, post};
 use sklad_application::Service;
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
@@ -46,6 +47,23 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/products",
             get(handlers::list_products).post(handlers::create_product),
         )
+        .route("/api/v1/products/search", get(handlers::search_products))
+        .route(
+            "/api/v1/products/{id}/images",
+            get(handlers::list_product_images).post(handlers::upload_product_image),
+        )
+        .route(
+            "/api/v1/products/{id}/images/order",
+            patch(handlers::reorder_product_images),
+        )
+        .route(
+            "/api/v1/products/{id}/images/{image_id}",
+            delete(handlers::delete_product_image),
+        )
+        .route(
+            "/api/v1/product-images/{image_id}",
+            get(handlers::get_product_image),
+        )
         .route(
             "/api/v1/products/{id}",
             get(handlers::get_product)
@@ -87,6 +105,23 @@ pub fn build_router(state: AppState) -> Router {
             get(handlers::list_sales).post(handlers::post_sale),
         )
         .route("/api/v1/sales/{id}", get(handlers::get_sale))
+        .route(
+            "/api/v1/api-tokens",
+            get(handlers::list_api_tokens).post(handlers::create_api_token),
+        )
+        .route(
+            "/api/v1/api-tokens/{id}",
+            delete(handlers::revoke_api_token),
+        )
+        .route(
+            "/api/v1/orders",
+            get(handlers::list_orders).post(handlers::create_order),
+        )
+        .route("/api/v1/orders/{id}", get(handlers::get_order))
+        .route("/api/v1/orders/{id}/cancel", post(handlers::cancel_order))
+        .route("/api/v1/orders/{id}/fulfill", post(handlers::fulfill_order))
+        .route("/api/v1/offline/sync", post(handlers::offline_sync))
+        .layer(DefaultBodyLimit::max(12 * 1024 * 1024))
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(PropagateRequestIdLayer::x_request_id())
         .layer(TraceLayer::new_for_http())
