@@ -19,29 +19,14 @@ import {
   type OutboxOp,
 } from "./offline";
 import { Icon } from "./components";
-import { ApiTokensPage } from "./pages/ApiTokensPage";
 import { CatalogPage } from "./pages/CatalogPage";
-import { JournalPage } from "./pages/JournalPage";
 import { LoginPage } from "./pages/LoginPage";
 import { OrdersPage } from "./pages/OrdersPage";
-import { PlacesPage } from "./pages/PlacesPage";
-import { ReceiptPage } from "./pages/ReceiptPage";
 import { SalePage } from "./pages/SalePage";
-import { StockPage } from "./pages/StockPage";
-import { UsersPage } from "./pages/UsersPage";
-import { WriteoffPage } from "./pages/WriteoffPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { WarehousePage } from "./pages/WarehousePage";
 
-type PageKey =
-  | "stock"
-  | "orders"
-  | "products"
-  | "receipt"
-  | "writeoff"
-  | "sale"
-  | "journal"
-  | "places"
-  | "api"
-  | "users";
+type PageKey = "sale" | "orders" | "catalog" | "warehouse" | "settings";
 
 interface NavItem {
   key: PageKey;
@@ -51,28 +36,23 @@ interface NavItem {
 }
 
 const NAV: NavItem[] = [
-  { key: "stock", label: "Остатки", icon: "stock", roles: ["admin", "manager", "cashier", "storekeeper"] },
+  { key: "sale", label: "Касса", icon: "sale", roles: ["admin", "manager", "cashier"] },
   { key: "orders", label: "Заказы", icon: "receipt", roles: ["admin", "manager", "cashier", "storekeeper"] },
-  { key: "products", label: "Товары", icon: "product", roles: ["admin", "manager", "cashier", "storekeeper"] },
-  { key: "sale", label: "Продажа", icon: "sale", roles: ["admin", "manager", "cashier"] },
-  { key: "receipt", label: "Приход", icon: "receipt", roles: ["admin", "manager", "storekeeper"] },
-  { key: "writeoff", label: "Списание", icon: "writeoff", roles: ["admin", "manager", "storekeeper"] },
-  { key: "journal", label: "Журнал", icon: "journal", roles: ["admin", "manager", "storekeeper"] },
-  { key: "places", label: "Склады", icon: "places", roles: ["admin", "manager", "cashier", "storekeeper"] },
-  { key: "api", label: "API", icon: "journal", roles: ["admin"] },
-  { key: "users", label: "Пользователи", icon: "users", roles: ["admin"] },
+  { key: "catalog", label: "Каталог", icon: "product", roles: ["admin", "manager", "cashier", "storekeeper"] },
+  { key: "warehouse", label: "Склад", icon: "stock", roles: ["admin", "manager", "cashier", "storekeeper"] },
+  { key: "settings", label: "Настройки", icon: "places", roles: ["admin", "manager", "cashier", "storekeeper"] },
 ];
 
 const BARCODE_WIDTHS = [2, 1, 3, 1, 2, 4, 1, 1, 3, 2, 1, 4, 2, 1, 1, 3, 2, 1, 4, 1, 2, 3, 1, 2, 1, 3];
 
 function defaultPage(role: Me["role"]): PageKey {
-  return role === "cashier" ? "sale" : "stock";
+  return role === "cashier" ? "sale" : "warehouse";
 }
 
 export function App() {
   const [user, setUser] = useState<Me | null>(null);
   const [checking, setChecking] = useState(Boolean(getCsrfToken()));
-  const [page, setPage] = useState<PageKey>("stock");
+  const [page, setPage] = useState<PageKey>("warehouse");
 
   const [outbox, setOutbox] = useState<OutboxOp[]>([]);
 
@@ -205,8 +185,8 @@ export function App() {
       <div className="main">
         <header className="topbar">
           <div className="topbar-title">
-            <h1>{title}</h1>
-            <span>Локальный сервер · данные в PostgreSQL</span>
+            <h1>СКЛАД</h1>
+            <span>{title} · локальный сервер</span>
           </div>
           <div className="topbar-user">
             <div className="user-chip">
@@ -234,16 +214,11 @@ export function App() {
             onSync={() => void runBackgroundSync()}
             onRefresh={() => void refreshOutbox()}
           />
-          {page === "stock" && <StockPage user={user} />}
-          {page === "orders" && <OrdersPage user={user} />}
-          {page === "products" && <CatalogPage user={user} />}
           {page === "sale" && <SalePage />}
-          {page === "receipt" && <ReceiptPage />}
-          {page === "writeoff" && <WriteoffPage />}
-          {page === "journal" && <JournalPage />}
-          {page === "places" && <PlacesPage user={user} />}
-          {page === "api" && <ApiTokensPage />}
-          {page === "users" && <UsersPage current={user} />}
+          {page === "orders" && <OrdersPage user={user} />}
+          {page === "catalog" && <CatalogPage user={user} />}
+          {page === "warehouse" && <WarehousePage user={user} />}
+          {page === "settings" && <SettingsPage user={user} />}
         </main>
       </div>
     </div>

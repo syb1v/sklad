@@ -10,12 +10,13 @@ use sklad_application::inputs::{
     BarcodeInput, BrandInput, CategoryInput, CreateApiTokenInput, CreateApiTokenResult,
     CreateOrderInput, CreateUserInput, FulfillOrderInput, LoginInput, OfflineSyncInput,
     OfflineSyncResult, ProductCreateInput, ProductUpdateInput, ReceiptInput, RegisterCreateInput,
-    ReorderImagesInput, SaleInput, SearchProductResult, UpdateUserInput, WarehouseCreateInput,
-    WarehouseUpdateInput, WriteoffInput,
+    ReorderImagesInput, SaleInput, SearchProductResult, TransferInput, UpdateUserInput,
+    WarehouseCreateInput, WarehouseUpdateInput, WriteoffInput,
 };
 use sklad_application::models::{
     ApiTokenView, BrandView, CategoryView, DocumentView, MovementView, OrderView, Page,
-    ProductImageView, ProductView, RegisterView, StockBalanceView, UserView, WarehouseView,
+    ProductImageView, ProductView, RegisterView, StockBalanceView, TransferView, UserView,
+    WarehouseView,
 };
 use sklad_application::{ImageFile, PostDocumentResult};
 use uuid::Uuid;
@@ -939,6 +940,57 @@ pub async fn offline_sync(
         state
             .service
             .sync_offline(&principal, input)
+            .await
+            .map_err(ApiError)?,
+    ))
+}
+
+pub async fn create_transfer(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    headers: HeaderMap,
+    ApiJson(input): ApiJson<TransferInput>,
+) -> Result<Response, ApiError> {
+    let key = idempotency_key(&headers)?;
+    let result = state
+        .service
+        .create_transfer(&principal, &key, input)
+        .await
+        .map_err(ApiError)?;
+    let status = if result.replayed {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    let mut out_headers = HeaderMap::new();
+    if result.replayed {
+        out_headers.insert("idempotency-replayed", HeaderValue::from_static("true"));
+    }
+    Ok((status, out_headers, Json(result.transfer)).into_response())
+}
+
+pub async fn list_transfers(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    ApiQuery(query): ApiQuery<CursorQuery>,
+) -> Result<Json<Page<TransferView>>, ApiError> {
+    let page = state
+        .service
+        .list_transfers(&principal, query.cursor.as_deref(), query.limit)
+        .await
+        .map_err(ApiError)?;
+    Ok(Json(page))
+}
+
+pub async fn get_transfer(
+    State(state): State<AppState>,
+    AuthUser(principal): AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<Json<TransferView>, ApiError> {
+    Ok(Json(
+        state
+            .service
+            .get_transfer(&principal, id)
             .await
             .map_err(ApiError)?,
     ))

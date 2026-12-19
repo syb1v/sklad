@@ -60,6 +60,27 @@ export interface SearchProductResult extends Product {
   available_qty: number | null;
 }
 
+export interface TransferLine {
+  line_no: number;
+  product_id: string;
+  article: string;
+  name: string;
+  model: string;
+  qty: number;
+}
+
+export interface TransferView {
+  id: string;
+  from_warehouse_id: string;
+  from_warehouse_name: string;
+  to_warehouse_id: string;
+  to_warehouse_name: string;
+  comment: string | null;
+  created_at: string;
+  lines: TransferLine[];
+  total_qty: number;
+}
+
 export interface OrderLine {
   line_no: number;
   product_id: string;

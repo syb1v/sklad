@@ -3,6 +3,7 @@ pub mod catalog;
 pub mod models;
 pub mod orders;
 pub mod stock;
+pub mod transfers;
 
 use anyhow::Context;
 use sqlx::PgPool;

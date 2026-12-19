@@ -101,6 +101,11 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/v1/writeoffs/{id}", get(handlers::get_writeoff))
         .route(
+            "/api/v1/transfers",
+            get(handlers::list_transfers).post(handlers::create_transfer),
+        )
+        .route("/api/v1/transfers/{id}", get(handlers::get_transfer))
+        .route(
             "/api/v1/sales",
             get(handlers::list_sales).post(handlers::post_sale),
         )

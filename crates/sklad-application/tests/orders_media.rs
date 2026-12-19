@@ -4,7 +4,7 @@ use serde_json::json;
 use sklad_application::inputs::{
     CategoryInput, CreateApiTokenInput, CreateOrderInput, CreateUserInput, FulfillOrderInput,
     LoginInput, Principal, ProductCreateInput, QtyLineInput, ReceiptInput, ReceiptLineInput,
-    ReorderImagesInput, WarehouseCreateInput,
+    ReorderImagesInput, TransferInput, WarehouseCreateInput,
 };
 use sklad_application::{Service, models::ProductView};
 use sklad_postgres::{Db, MIGRATOR};
@@ -509,6 +509,142 @@ async fn offline_sync_idempotent_rejections_and_order_fulfill() {
         balance(&h.service, &h.admin, h.product.id).await,
         (2, 2, 0, 0)
     );
+    let negative: i64 = sqlx::query_scalar("SELECT count(*) FROM stock_balances WHERE qty < 0")
+        .fetch_one(h.service.db_pool())
+        .await
+        .expect("negative count");
+    assert_eq!(negative, 0);
+}
+
+#[tokio::test]
+async fn transfer_between_warehouses_atomic_idempotent_and_conserving() {
+    let h = setup().await;
+    let second = h
+        .service
+        .create_warehouse(
+            &h.admin,
+            WarehouseCreateInput {
+                code: "SECOND".into(),
+                name: "Второй склад".into(),
+            },
+        )
+        .await
+        .expect("second warehouse");
+    let transfer = h
+        .service
+        .create_transfer(
+            &h.admin,
+            "transfer-1",
+            TransferInput {
+                from_warehouse_id: h.warehouse_id,
+                to_warehouse_id: second.id,
+                comment: Some("переезд".into()),
+                lines: vec![QtyLineInput {
+                    product_id: h.product.id,
+                    qty: 2,
+                }],
+            },
+        )
+        .await
+        .expect("transfer");
+    assert!(!transfer.replayed);
+    assert_eq!(transfer.transfer.total_qty, 2);
+    assert_eq!(transfer.transfer.from_warehouse_id, h.warehouse_id);
+    assert_eq!(transfer.transfer.to_warehouse_id, second.id);
+
+    let balances = h
+        .service
+        .list_stock_balances(&h.admin, None, None, Some(50))
+        .await
+        .expect("balances")
+        .items;
+    let source = balances
+        .iter()
+        .find(|row| row.warehouse_id == h.warehouse_id)
+        .expect("source balance");
+    let target = balances
+        .iter()
+        .find(|row| row.warehouse_id == second.id)
+        .expect("target balance");
+    assert_eq!(source.on_hand_qty, 3);
+    assert_eq!(source.available_qty, 3);
+    assert_eq!(target.on_hand_qty, 2);
+    assert_eq!(target.available_qty, 2);
+    assert_eq!(source.on_hand_qty + target.on_hand_qty, 5);
+
+    let replay = h
+        .service
+        .create_transfer(
+            &h.admin,
+            "transfer-1",
+            TransferInput {
+                from_warehouse_id: h.warehouse_id,
+                to_warehouse_id: second.id,
+                comment: Some("переезд".into()),
+                lines: vec![QtyLineInput {
+                    product_id: h.product.id,
+                    qty: 2,
+                }],
+            },
+        )
+        .await
+        .expect("replay transfer");
+    assert!(replay.replayed);
+    assert_eq!(replay.transfer.id, transfer.transfer.id);
+
+    let too_much = h
+        .service
+        .create_transfer(
+            &h.admin,
+            "transfer-too-much",
+            TransferInput {
+                from_warehouse_id: h.warehouse_id,
+                to_warehouse_id: second.id,
+                comment: None,
+                lines: vec![QtyLineInput {
+                    product_id: h.product.id,
+                    qty: 4,
+                }],
+            },
+        )
+        .await
+        .expect_err("insufficient stock");
+    assert_eq!(too_much.code, "insufficient_stock");
+
+    let same = h
+        .service
+        .create_transfer(
+            &h.admin,
+            "transfer-same",
+            TransferInput {
+                from_warehouse_id: h.warehouse_id,
+                to_warehouse_id: h.warehouse_id,
+                comment: None,
+                lines: vec![QtyLineInput {
+                    product_id: h.product.id,
+                    qty: 1,
+                }],
+            },
+        )
+        .await
+        .expect_err("same warehouse");
+    assert_eq!(same.code, "validation_failed");
+
+    let balances = h
+        .service
+        .list_stock_balances(&h.admin, None, None, Some(50))
+        .await
+        .expect("balances after failures")
+        .items;
+    let source = balances
+        .iter()
+        .find(|row| row.warehouse_id == h.warehouse_id)
+        .unwrap();
+    let target = balances
+        .iter()
+        .find(|row| row.warehouse_id == second.id)
+        .unwrap();
+    assert_eq!((source.available_qty, target.available_qty), (3, 2));
     let negative: i64 = sqlx::query_scalar("SELECT count(*) FROM stock_balances WHERE qty < 0")
         .fetch_one(h.service.db_pool())
         .await

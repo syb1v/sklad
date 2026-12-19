@@ -22,6 +22,7 @@ pub struct NewDocument {
     pub telegram_user_id: Option<i64>,
     pub api_token_id: Option<Uuid>,
     pub order_id: Option<Uuid>,
+    pub transfer_id: Option<Uuid>,
     pub payment_method: Option<&'static str>,
     pub payment_note: Option<String>,
     pub client_device_id: Option<Uuid>,
@@ -164,8 +165,8 @@ pub async fn insert_document_head(
         "INSERT INTO stock_documents
             (id, kind, warehouse_id, register_id, source, offline, actor_scope,
              idempotency_key, request_hash, created_by_user_id, telegram_user_id,
-             api_token_id, order_id, payment_method, payment_note, client_device_id, occurred_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+             api_token_id, order_id, transfer_id, payment_method, payment_note, client_device_id, occurred_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
          ON CONFLICT (actor_scope, idempotency_key) DO NOTHING
          RETURNING id",
     )
@@ -182,6 +183,7 @@ pub async fn insert_document_head(
     .bind(doc.telegram_user_id)
     .bind(doc.api_token_id)
     .bind(doc.order_id)
+    .bind(doc.transfer_id)
     .bind(doc.payment_method)
     .bind(&doc.payment_note)
     .bind(doc.client_device_id)
@@ -424,4 +426,14 @@ pub async fn insert_order_location(
         .execute(conn)
         .await?;
     Ok(())
+}
+
+pub async fn warehouse_active(
+    conn: &mut PgConnection,
+    warehouse_id: Uuid,
+) -> Result<Option<bool>, sqlx::Error> {
+    sqlx::query_scalar("SELECT is_active FROM warehouses WHERE id = $1")
+        .bind(warehouse_id)
+        .fetch_optional(conn)
+        .await
 }

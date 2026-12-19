@@ -51,6 +51,7 @@ impl Role {
                     | OrdersRead
                     | OrdersWrite
                     | OrderFulfill
+                    | TransfersCreate
                     | OfflineSync
             ),
             Role::Cashier => matches!(
@@ -77,6 +78,7 @@ impl Role {
                     | ReceiptCreate
                     | WriteoffCreate
                     | OrdersRead
+                    | TransfersCreate
                     | OfflineSync
             ),
         }
@@ -125,6 +127,7 @@ pub enum Permission {
     OrdersRead,
     OrdersWrite,
     OrderFulfill,
+    TransfersCreate,
     OfflineSync,
     ApiTokensManage,
 }
@@ -202,6 +205,7 @@ mod tests {
             (Permission::OrdersRead, [true, true, true, true]),
             (Permission::OrdersWrite, [true, true, false, false]),
             (Permission::OrderFulfill, [true, true, true, false]),
+            (Permission::TransfersCreate, [true, true, false, true]),
             (Permission::OfflineSync, [true, true, true, true]),
             (Permission::ApiTokensManage, [true, false, false, false]),
         ];

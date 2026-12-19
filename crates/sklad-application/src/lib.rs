@@ -7,6 +7,7 @@ pub mod media;
 pub mod offline;
 pub mod orders;
 pub mod stock;
+pub mod transfers;
 
 use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
@@ -141,7 +142,9 @@ fn api_scope_allows(scopes: &[String], permission: Permission) -> bool {
             has("orders:write") || has("sales:write") || has("offline:sync")
         }
         Permission::SalesReadAll => has("orders:read") || has("orders:write") || has("sales:write"),
-        Permission::WriteoffCreate => has("offline:sync"),
+        Permission::WriteoffCreate | Permission::TransfersCreate => {
+            has("offline:sync") || has("transfers:write")
+        }
         Permission::OfflineSync => has("offline:sync"),
         Permission::PurchasePriceRead
         | Permission::CatalogWrite
@@ -192,5 +195,10 @@ pub(crate) struct MovementCursor {
 
 #[derive(Debug, serde::Serialize, Deserialize)]
 pub(crate) struct OrderCursor {
+    pub id: Uuid,
+}
+
+#[derive(Debug, serde::Serialize, Deserialize)]
+pub(crate) struct TransferCursor {
     pub id: Uuid,
 }

@@ -49,7 +49,8 @@ Authorization: Bearer sklad_01a290a19375_...
 | `orders:read` | чтение заказов |
 | `orders:write` | создание, отмена и выдача заказов |
 | `sales:write` | прямые продажи |
-| `offline:sync` | синхронизация офлайн-очереди (следующий этап) |
+| `transfers:write` | перемещения между складами |
+| `offline:sync` | синхронизация офлайн-очереди |
 
 Токен привязан к создавшему его сотруднику: если сотрудник отключён или токен отозван,
 доступ прекращается. Закупочные цены через API-токен не отдаются.
@@ -187,15 +188,35 @@ Idempotency-Key: <uuid>
 `register_id` вместо `warehouse_id`; новым клиентам нужен только `warehouse_id`.
 Продажа без остатка возвращает `409 insufficient_stock`, остаток не меняется.
 
-## 6. Идемпотентность
+## 6. Перемещения между складами
 
-`Idempotency-Key` обязателен для `POST /orders`, `POST /sales`, `POST /receipts`,
+`POST /api/v1/transfers` — атомарное перемещение доступного остатка (право `TransfersCreate` или
+scope `transfers:write`), требует `Idempotency-Key`:
+
+```json
+{
+  "from_warehouse_id": "<uuid>",
+  "to_warehouse_id": "<uuid>",
+  "comment": "Переезд",
+  "lines": [{"product_id":"<uuid>","qty":2}]
+}
+```
+
+Создаются два связанных документа `transfer_out`/`transfer_in` в одной транзакции. Если на
+источнике не хватает доступного остатка — `409 insufficient_stock`, не меняется ничего. Общий
+остаток по компании сохраняется. Склады должны быть разными и активными. Ответ — карточка
+перемещения (`from_warehouse_name`, `to_warehouse_name`, `lines`, `total_qty`); повтор с тем же
+ключом возвращает её же. `GET /api/v1/transfers`, `GET /api/v1/transfers/{id}` — список/карточка.
+
+## 7. Идемпотентность
+
+`Idempotency-Key` обязателен для `POST /orders`, `POST /sales`, `POST /transfers`, `POST /receipts`,
 `POST /writeoffs`. Ключ уникален в рамках субъекта (API-токен или сотрудник). Повтор с тем же
 телом возвращает сохранённый результат (`idempotency-replayed: true`); тот же ключ с другим
 телом — `409 idempotency_key_reused`. Для заказов также действует уникальность
 `(api_token_id, external_ref)`.
 
-## 7. Ошибки и пагинация
+## 8. Ошибки и пагинация
 
 Ошибки — `application/problem+json`:
 
@@ -213,7 +234,7 @@ Idempotency-Key: <uuid>
 Идентификатор запроса — заголовок `x-request-id`. Списочные эндпоинты используют keyset-курсор:
 `{"items":[...],"next_cursor":"…"|null}`; `limit` до 200.
 
-## 8. Офлайн-синхронизация
+## 9. Офлайн-синхронизация
 
 Web-приложение (PWA) умеет работать при недоступном API: кэширует каталог, склады, остатки и
 зарезервированные заказы в IndexedDB, а операции складывает в локальную очередь. Внешний бот

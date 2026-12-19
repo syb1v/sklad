@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use sklad_postgres::models::{ApiTokenView, DocumentView, OrderView, ProductView, UserView};
+use sklad_postgres::models::{
+    ApiTokenView, DocumentView, OrderView, ProductView, TransferView, UserView,
+};
 
 #[derive(Debug, Clone)]
 pub struct Principal {
@@ -233,4 +235,19 @@ pub struct SearchProductResult {
     #[serde(flatten)]
     pub product: ProductView,
     pub available_qty: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TransferInput {
+    pub from_warehouse_id: Uuid,
+    pub to_warehouse_id: Uuid,
+    #[serde(default)]
+    pub comment: Option<String>,
+    pub lines: Vec<QtyLineInput>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TransferResult {
+    pub transfer: TransferView,
+    pub replayed: bool,
 }

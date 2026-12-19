@@ -24,6 +24,7 @@ const ALLOWED_SCOPES: &[&str] = &[
     "orders:read",
     "orders:write",
     "sales:write",
+    "transfers:write",
     "offline:sync",
 ];
 
@@ -186,6 +187,7 @@ impl Service {
             telegram_user_id: None,
             api_token_id: principal.api_token_id,
             order_id: Some(order_id),
+            transfer_id: None,
             payment_method: None,
             payment_note: None,
             client_device_id: None,
@@ -353,6 +355,7 @@ impl Service {
             telegram_user_id: None,
             api_token_id: principal.api_token_id,
             order_id: Some(order_id),
+            transfer_id: None,
             payment_method: None,
             payment_note: None,
             client_device_id: None,
@@ -447,6 +450,7 @@ impl Service {
             telegram_user_id: None,
             api_token_id: principal.api_token_id,
             order_id: Some(order_id),
+            transfer_id: None,
             payment_method: Some(payment_method),
             payment_note: payment_note.clone(),
             client_device_id: principal.offline_device_id,

@@ -9,6 +9,7 @@ const SCOPES: Array<[string, string]> = [
   ["orders:read", "Чтение заказов"],
   ["orders:write", "Создание/отмена/выдача заказов"],
   ["sales:write", "Прямые продажи"],
+  ["transfers:write", "Перемещения между складами"],
   ["offline:sync", "Синхронизация офлайн-очереди"],
 ];
 

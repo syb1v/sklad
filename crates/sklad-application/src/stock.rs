@@ -466,6 +466,7 @@ impl Service {
             telegram_user_id: None,
             api_token_id: principal.api_token_id,
             order_id: None,
+            transfer_id: None,
             payment_method,
             payment_note: payment_note.map(str::to_owned),
             client_device_id,

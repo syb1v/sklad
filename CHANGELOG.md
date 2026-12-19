@@ -7,6 +7,23 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-20
+
+### Added
+
+- Перемещения между складами: `POST/GET /api/v1/transfers`, атомарные парные документы
+  `transfer_out`/`transfer_in`, идемпотентность, проверка остатка, запрет перемещения на тот же
+  склад; вкладка «Перемещения» в разделе «Склад».
+- Право `TransfersCreate` для admin/manager/storekeeper и scope API-токена `transfers:write`.
+
+### Changed
+
+- UI сгруппирован в 5 разделов: **Касса**, **Заказы**, **Каталог**, **Склад**, **Настройки**.
+- Внутри «Склада» вкладки: Остатки · Приход · Списание · Перемещения · Журнал.
+- Внутри «Настроек» вкладки: Склады · API · Пользователи (по правам).
+- Верхняя панель больше не дублирует заголовок страницы; мобильная навигация сокращена до 5 пунктов.
+- Версия поднята до `0.4.0`.
+
 ## [0.3.0] - 2026-12-20
 
 ### Added
@@ -59,7 +76,8 @@
 - Офлайн-касса, Telegram-бот, COM-сканер и камера остаются в M2–M4 по `docs/ROADMAP.md`.
 - Локальный тестовый сервер запускается с `BOOTSTRAP_ADMIN_*`; пароли в репозиторий не входят.
 
-[Unreleased]: https://github.com/syb1v/sklad/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/syb1v/sklad/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/syb1v/sklad/releases/tag/v0.4.0
 [0.3.0]: https://github.com/syb1v/sklad/releases/tag/v0.3.0
 [0.2.0]: https://github.com/syb1v/sklad/releases/tag/v0.2.0
 [0.1.0]: https://github.com/syb1v/sklad/releases/tag/v0.1.0

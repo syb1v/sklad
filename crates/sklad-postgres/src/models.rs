@@ -253,6 +253,29 @@ pub struct OrderView {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct TransferLineView {
+    pub line_no: i32,
+    pub product_id: Uuid,
+    pub article: String,
+    pub name: String,
+    pub model: String,
+    pub qty: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransferView {
+    pub id: Uuid,
+    pub from_warehouse_id: Uuid,
+    pub from_warehouse_name: String,
+    pub to_warehouse_id: Uuid,
+    pub to_warehouse_name: String,
+    pub comment: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub lines: Vec<TransferLineView>,
+    pub total_qty: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct ApiTokenView {
     pub id: Uuid,
     pub name: String,
