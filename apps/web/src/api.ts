@@ -1,0 +1,319 @@
+export type Role = "admin" | "manager" | "cashier" | "storekeeper";
+
+export interface User {
+  id: string;
+  login: string;
+  role: Role;
+  is_active: boolean;
+  created_at: string;
+  row_version: number;
+}
+
+export interface Category {
+  id: string;
+  name: string;
+  attribute_schema: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  row_version: number;
+}
+
+export interface Brand {
+  id: string;
+  name: string;
+  created_at: string;
+  updated_at: string;
+  row_version: number;
+}
+
+export interface Product {
+  id: string;
+  article: string;
+  category_id: string;
+  category_name: string;
+  brand_id: string | null;
+  brand_name: string | null;
+  model: string;
+  attributes: Record<string, unknown>;
+  purchase_price?: string;
+  retail_price: string;
+  barcodes: string[];
+  created_at: string;
+  updated_at: string;
+  row_version: number;
+}
+
+export interface Warehouse {
+  id: string;
+  code: string;
+  name: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+  row_version: number;
+}
+
+export interface Register {
+  id: string;
+  warehouse_id: string;
+  name: string;
+  is_active: boolean;
+  location_id: string;
+  created_at: string;
+  updated_at: string;
+  row_version: number;
+}
+
+export interface StockBalance {
+  product_id: string;
+  article: string;
+  model: string;
+  category_name: string;
+  brand_name: string | null;
+  warehouse_id: string;
+  warehouse_name: string;
+  on_hand_qty: number;
+  available_qty: number;
+  register_qty: number;
+  purchase_price?: string;
+  retail_price: string;
+}
+
+export interface DocumentLine {
+  line_no: number;
+  product_id: string;
+  article: string;
+  model: string;
+  qty: number;
+  unit_price?: string;
+  line_total?: string;
+}
+
+export interface StockDocument {
+  id: string;
+  kind: "receipt" | "sale" | "writeoff";
+  warehouse_id: string;
+  register_id: string | null;
+  source: string;
+  offline: boolean;
+  created_by_user_id?: string;
+  occurred_at: string;
+  created_at: string;
+  lines: DocumentLine[];
+  total: string;
+}
+
+export interface Movement {
+  id: number;
+  document_id: string;
+  document_kind: string;
+  source: string;
+  warehouse_id: string;
+  product_id: string;
+  article: string;
+  model: string;
+  qty_delta: number;
+  from_kind: string | null;
+  to_kind: string | null;
+  created_at: string;
+}
+
+export interface Page<T> {
+  items: T[];
+  next_cursor: string | null;
+}
+
+export interface Me {
+  id: string;
+  login: string;
+  role: Role;
+}
+
+export interface LoginResponse {
+  user: User;
+  csrf_token: string;
+  expires_at: string;
+  token?: string;
+}
+
+export interface FieldError {
+  field: string;
+  message: string;
+}
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  detail: string;
+  fields: FieldError[];
+
+  constructor(status: number, code: string, detail: string, fields: FieldError[] = []) {
+    super(detail);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.detail = detail;
+    this.fields = fields;
+  }
+}
+
+const CSRF_KEY = "sklad_csrf";
+let memoryCsrf = sessionStorage.getItem(CSRF_KEY) ?? "";
+
+export function getCsrfToken(): string {
+  return memoryCsrf;
+}
+
+export function setCsrfToken(token: string): void {
+  memoryCsrf = token;
+  if (token) {
+    sessionStorage.setItem(CSRF_KEY, token);
+  } else {
+    sessionStorage.removeItem(CSRF_KEY);
+  }
+}
+
+export function newIdempotencyKey(): string {
+  if (typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+interface RequestOptions {
+  method?: string;
+  body?: unknown;
+  idempotencyKey?: string;
+  desktop?: boolean;
+}
+
+export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const method = options.method ?? (options.body === undefined ? "GET" : "POST");
+  const headers = new Headers();
+  if (options.body !== undefined) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (method !== "GET" && method !== "HEAD") {
+    const csrf = getCsrfToken();
+    if (csrf) headers.set("X-CSRF-Token", csrf);
+  }
+  if (options.idempotencyKey) headers.set("Idempotency-Key", options.idempotencyKey);
+  if (options.desktop) headers.set("X-Client", "desktop");
+
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1${path}`, {
+      method,
+      headers,
+      credentials: "include",
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+  } catch {
+    throw new ApiError(0, "network_error", "Сервер недоступен. Проверьте подключение.");
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  const text = await response.text();
+  let payload: unknown = null;
+  try {
+    payload = text ? JSON.parse(text) : null;
+  } catch {
+    payload = null;
+  }
+  if (!response.ok) {
+    const problem = (payload ?? {}) as {
+      code?: string;
+      detail?: string;
+      errors?: FieldError[];
+    };
+    throw new ApiError(
+      response.status,
+      problem.code ?? "error",
+      problem.detail ?? `Ошибка запроса (${response.status})`,
+      problem.errors ?? [],
+    );
+  }
+  return payload as T;
+}
+
+export function errorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.fields.length > 0) {
+      return error.fields.map((field) => `${field.field}: ${field.message}`).join("; ");
+    }
+    return error.detail || error.message;
+  }
+  if (error instanceof Error) return error.message;
+  return "Неизвестная ошибка";
+}
+
+export function formatMoney(value: string | undefined | null): string {
+  if (value === undefined || value === null) return "—";
+  if (!/^-?\d+(\.\d+)?$/.test(value)) return value;
+  const negative = value.startsWith("-");
+  const [wholeRaw, fractionRaw = ""] = (negative ? value.slice(1) : value).split(".");
+  const whole = wholeRaw.replace(/^0+(?=\d)/, "").replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0");
+  const fraction = fractionRaw.padEnd(2, "0").slice(0, 2);
+  return `${negative ? "−" : ""}${whole},${fraction}`;
+}
+
+export function moneyToCents(value: string): bigint {
+  if (!/^-?\d+(\.\d{0,2})?$/.test(value)) return 0n;
+  const negative = value.startsWith("-");
+  const [wholeRaw, fractionRaw = ""] = (negative ? value.slice(1) : value).split(".");
+  const cents = BigInt(wholeRaw || "0") * 100n + BigInt(fractionRaw.padEnd(2, "0").slice(0, 2));
+  return negative ? -cents : cents;
+}
+
+export function formatCents(cents: bigint): string {
+  const negative = cents < 0n;
+  const abs = negative ? -cents : cents;
+  const whole = abs / 100n;
+  const fraction = (abs % 100n).toString().padStart(2, "0");
+  const grouped = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0");
+  return `${negative ? "−" : ""}${grouped},${fraction}`;
+}
+
+export function formatDateTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
+export function roleLabel(role: Role): string {
+  switch (role) {
+    case "admin":
+      return "Администратор";
+    case "manager":
+      return "Менеджер";
+    case "cashier":
+      return "Кассир";
+    case "storekeeper":
+      return "Кладовщик";
+  }
+}
+
+export function documentLabel(kind: string): string {
+  switch (kind) {
+    case "receipt":
+      return "Приход";
+    case "sale":
+      return "Продажа";
+    case "writeoff":
+      return "Списание";
+    default:
+      return kind;
+  }
+}

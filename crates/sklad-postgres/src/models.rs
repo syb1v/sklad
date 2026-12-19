@@ -1,0 +1,202 @@
+use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserView {
+    pub id: Uuid,
+    pub login: String,
+    pub role: String,
+    pub is_active: bool,
+    pub created_at: DateTime<Utc>,
+    pub row_version: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct CategoryView {
+    pub id: Uuid,
+    pub name: String,
+    pub attribute_schema: serde_json::Value,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub row_version: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct BrandView {
+    pub id: Uuid,
+    pub name: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub row_version: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProductView {
+    pub id: Uuid,
+    pub article: String,
+    pub category_id: Uuid,
+    pub category_name: String,
+    pub brand_id: Option<Uuid>,
+    pub brand_name: Option<String>,
+    pub model: String,
+    pub attributes: serde_json::Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub purchase_price: Option<Decimal>,
+    pub retail_price: Decimal,
+    pub barcodes: Vec<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub row_version: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct WarehouseView {
+    pub id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub is_active: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub row_version: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct RegisterView {
+    pub id: Uuid,
+    pub warehouse_id: Uuid,
+    pub name: String,
+    pub is_active: bool,
+    pub location_id: Uuid,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub row_version: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct StockBalanceView {
+    pub product_id: Uuid,
+    pub article: String,
+    pub model: String,
+    pub category_name: String,
+    pub brand_name: Option<String>,
+    pub warehouse_id: Uuid,
+    pub warehouse_name: String,
+    pub on_hand_qty: i64,
+    pub available_qty: i64,
+    pub register_qty: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub purchase_price: Option<Decimal>,
+    pub retail_price: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct DocumentLineView {
+    pub line_no: i32,
+    pub product_id: Uuid,
+    pub article: String,
+    pub model: String,
+    pub qty: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_price: Option<Decimal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line_total: Option<Decimal>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DocumentView {
+    pub id: Uuid,
+    pub kind: String,
+    pub warehouse_id: Uuid,
+    pub register_id: Option<Uuid>,
+    pub source: String,
+    pub offline: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_by_user_id: Option<Uuid>,
+    pub occurred_at: DateTime<Utc>,
+    pub created_at: DateTime<Utc>,
+    pub lines: Vec<DocumentLineView>,
+    pub total: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct MovementView {
+    pub id: i64,
+    pub document_id: Uuid,
+    pub document_kind: String,
+    pub source: String,
+    pub warehouse_id: Uuid,
+    pub product_id: Uuid,
+    pub article: String,
+    pub model: String,
+    pub qty_delta: i64,
+    pub from_kind: Option<String>,
+    pub to_kind: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionUser {
+    pub session_id: Uuid,
+    pub user_id: Uuid,
+    pub login: String,
+    pub role: String,
+    pub is_active: bool,
+    pub csrf_hash: Vec<u8>,
+    pub expires_at: DateTime<Utc>,
+    pub revoked_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentKind {
+    Receipt,
+    Sale,
+    Writeoff,
+}
+
+impl DocumentKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            DocumentKind::Receipt => "receipt",
+            DocumentKind::Sale => "sale",
+            DocumentKind::Writeoff => "writeoff",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Backoffice,
+    Pos,
+}
+
+impl Source {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Source::Backoffice => "backoffice",
+            Source::Pos => "pos",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum DocFilter {
+    All,
+    Kind(DocumentKind),
+}
+
+impl DocFilter {
+    pub fn kind_str(&self) -> Option<&'static str> {
+        match self {
+            DocFilter::All => None,
+            DocFilter::Kind(kind) => Some(kind.as_str()),
+        }
+    }
+}

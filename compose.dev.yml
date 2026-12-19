@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: sklad-pg
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:55432:5432"
+    environment:
+      POSTGRES_USER: sklad_owner
+      POSTGRES_PASSWORD: sklad_owner
+      POSTGRES_DB: sklad
+    volumes:
+      - sklad_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sklad_owner -d sklad"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  sklad_pgdata:

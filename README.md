@@ -1,36 +1,99 @@
 # SKLAD-BORYAN
 
 Складской учёт для магазина электроники: общий склад с поддержкой нескольких складов, продажи
-через Telegram и физическую точку, несколько штрихкодов на товар, свойства по категориям и
-центральная PostgreSQL как единственный источник истины.
+через физическую точку (и Telegram — следующий этап), несколько штрихкодов на товар, свойства по
+категориям и центральная PostgreSQL как единственный источник истины.
 
 - Репозиторий: <https://github.com/syb1v/sklad>
-- Текущая версия: [`VERSION`](VERSION) — `0.1.0`
+- Текущая версия: [`VERSION`](VERSION) — `0.2.0`
 - История изменений: [`CHANGELOG.md`](CHANGELOG.md)
 
 ## Статус
 
-Фаза 1 (проектирование) завершена и утверждена. Код приложения ещё не создан; следующий этап —
-**M1** по [`docs/ROADMAP.md`](docs/ROADMAP.md). Текущее состояние и чеклист —
-в [`docs/PLAN.md`](docs/PLAN.md).
+**M1 реализован и проверен локально.** Работают: вход по ролям, товары и категории, склады и кассы,
+приход, списание, онлайн-продажа, остатки, журнал движений, HID-сканер и web-интерфейс.
+
+Следующие этапы: Telegram-бот (M2), офлайн-касса Tauri (M3), COM/камера (M4) — см.
+[`docs/ROADMAP.md`](docs/ROADMAP.md). Текущее состояние — [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Ключевые ограничения
 
-- Весь серверный и десктопный код — на Rust; Python и Go не используются. Фронтенд — TypeScript.
+- Серверный и десктопный код — на Rust; Python и Go не используются. Фронтенд — TypeScript.
 - Деньги — `NUMERIC` в PostgreSQL и `rust_decimal` в Rust, без `float`.
 - Остатки меняются только записью движений в журнал; прямой правки остатка нет.
 - Параллельные продажи последней единицы не дают отрицательного остатка.
-- Telegram-бот вызывает сервисный слой напрямую, а не собственный HTTP API.
-- Офлайн-продажи на кассе разрешены только из заранее выделенного резерва кассы; центральная БД
-  остаётся источником истины.
+- Telegram-бот вызывает сервисный слой напрямую, а не собственный HTTP API (будет в M2).
+- Офлайн-продажи разрешены только из заранее выделенного резерва кассы (будет в M3).
+
+## Быстрый локальный запуск
+
+Требуются Docker, Rust 1.100.1 (зафиксирован в `rust-toolchain.toml`) и Node.js.
+
+```bash
+# 1. PostgreSQL 17 на 127.0.0.1:55432
+docker compose -f compose.dev.yml up -d
+
+# 2. Роль приложения (один раз)
+docker exec sklad-pg psql -U sklad_owner -d sklad -c \
+  "CREATE ROLE sklad_app LOGIN PASSWORD 'sklad_app'"
+
+# 3. Миграции ролью-владельцем
+DATABASE_URL='postgres://sklad_app:sklad_app@127.0.0.1:55432/sklad' \
+MIGRATION_DATABASE_URL='postgres://sklad_owner:sklad_owner@127.0.0.1:55432/sklad' \
+MIGRATE_ONLY=1 cargo run -p sklad-server
+
+# 4. Минимальные права runtime-роли
+docker exec -i sklad-pg psql -U sklad_owner -d sklad < verification/grants.sql
+
+# 5. API (порт 18090)
+DATABASE_URL='postgres://sklad_app:sklad_app@127.0.0.1:55432/sklad' \
+MIGRATION_DATABASE_URL='postgres://sklad_owner:sklad_owner@127.0.0.1:55432/sklad' \
+BOOTSTRAP_ADMIN_LOGIN=admin BOOTSTRAP_ADMIN_PASSWORD='change-me-8-chars' \
+BIND_ADDR=0.0.0.0:18090 COOKIE_SECURE=false \
+cargo run -p sklad-server
+
+# 6. Web-клиент (порт 5173, проксирует /api на 18090)
+npm --prefix apps/web install
+npm --prefix apps/web run dev
+```
+
+Первый администратор создаётся только если таблица `users` пуста. Пароль задаётся в окружении и
+в репозиторий не попадает. Для HTTPS-развёртывания включите `COOKIE_SECURE=true`.
+
+## Проверки
+
+```bash
+cargo fmt --all -- --check
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+DATABASE_URL='postgres://sklad_owner:sklad_owner@127.0.0.1:55432/sklad' \
+  cargo sqlx prepare --workspace --check
+
+npm --prefix apps/web run test
+npm --prefix apps/web run build
+```
+
+Интеграционные тесты `sklad-application` и `sklad-api` поднимают PostgreSQL 17 через
+testcontainers, поэтому нужен доступный Docker. Подробности — в [`docs/TESTING.md`](docs/TESTING.md).
+
+## Возможности M1
+
+- **Роли:** администратор, менеджер, кассир, кладовщик. Закупочная цена скрыта от кассира.
+- **Каталог:** артикулы, категории с JSONB-схемой атрибутов, бренды, несколько штрихкодов, цены.
+- **Склад:** склады, кассы, приход, списание, онлайн-продажа, доступный остаток и резерв касс.
+- **Журнал:** неизменяемые движения; баланс меняет только триггер, runtime-роль не может править
+  его напрямую.
+- **Касса:** поиск по штрихкоду, HID-сканер по скорости ввода, ручной ввод, защита от дублей.
+- **Надёжность:** идемпотентность документов, транзакции, advisory lock по товару, retry-безопасность.
 
 ## Документация
 
 | Документ | Содержание |
 |---|---|
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Компоненты, потоки данных, офлайн-модель, конкурентность, стек |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Компоненты, потоки данных, офлайн-модель, стек |
 | [`docs/SCHEMA.sql`](docs/SCHEMA.sql) | Проверенный DDL PostgreSQL 17 |
-| [`docs/API.md`](docs/API.md) | Ресурсы, ошибки, пагинация, идемпотентность, sync кассы |
+| [`docs/API.md`](docs/API.md) | Ресурсы, ошибки, пагинация, идемпотентность |
 | [`docs/SCANNER.md`](docs/SCANNER.md) | HID/COM/камера, дебаунс, события UI |
 | [`docs/PERMISSIONS.md`](docs/PERMISSIONS.md) | Матрица роль × действие |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | Milestones и критерии готовности |
@@ -40,39 +103,23 @@
 | [`docs/OPEN_QUESTIONS.md`](docs/OPEN_QUESTIONS.md) | Открытые вопросы (сейчас нет) |
 | [`docs/VERSIONING.md`](docs/VERSIONING.md) | SemVer, релизы, синхронизация версий |
 
-## Планируемый стек
-
-Rust, Axum, Tokio, PostgreSQL 17, sqlx, serde, tracing, utoipa, teloxide, Tauri 2, React,
-TanStack Table, TypeScript. Версии проверены в реестрах на этапе планирования; сборка будет
-подтверждена на первом шаге M1.
-
 ## Структура репозитория
 
 ```text
-docs/          проектная документация и DDL
-verification/  SQL-проверки схемы и гонки остатков (PostgreSQL 17)
-VERSION        текущая версия
-CHANGELOG.md   история изменений
+crates/sklad-domain        доменные типы, роли, деньги, инварианты
+crates/sklad-postgres      SQLx-репозитории, подключение, миграции
+crates/sklad-application   сценарии, права, идемпотентность
+crates/sklad-api           Axum-роуты, сессии, ошибки
+apps/sklad-server          серверный бинарник
+apps/web                   React + TypeScript + TanStack Table
+migrations/                SQLx-миграции
+docs/                      проектная документация и DDL
+verification/              SQL-проверки схемы, race-тест, гранты
 ```
-
-Каталоги Rust-воркспейса, миграций, API, бота, web- и desktop-клиентов появятся в M1 согласно
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Версионирование
 
-Используется SemVer и теги `vX.Y.Z`. Сейчас версия хранится в [`VERSION`](VERSION); после
-инициализации воркспейса она будет синхронизироваться с манифестами. Порядок выпуска описан в
+Используется SemVer и теги `vX.Y.Z`. Версия `0.2.0` синхронизирована в `VERSION`, `Cargo.toml`,
+`apps/web/package.json`, `apps/web/package-lock.json` и `CHANGELOG.md`; тест
+`apps/sklad-server/tests/version.rs` проверяет согласованность. Порядок выпуска — в
 [`docs/VERSIONING.md`](docs/VERSIONING.md).
-
-## Проверка схемы
-
-DDL и поведение триггеров проверены на PostgreSQL 17.11. Для повторной проверки на чистой БД:
-
-```bash
-docker run --rm -d --name sklad-pg -e POSTGRES_PASSWORD=test -e POSTGRES_USER=test -e POSTGRES_DB=sklad_test -p 127.0.0.1:55432:5432 postgres:17-alpine
-docker exec -i sklad-pg psql -v ON_ERROR_STOP=1 -U test -d sklad_test < docs/SCHEMA.sql
-docker exec -i sklad-pg psql -v ON_ERROR_STOP=1 -U test -d sklad_test < verification/smoke.sql
-docker rm -f sklad-pg
-```
-
-Ожидаемые результаты и race-тест описаны в [`docs/TESTING.md`](docs/TESTING.md).

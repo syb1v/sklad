@@ -1,0 +1,24 @@
+[package]
+name = "sklad-api"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+axum.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sklad-application = { path = "../sklad-application" }
+sklad-domain = { path = "../sklad-domain" }
+sqlx.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+sklad-postgres = { path = "../sklad-postgres" }
+testcontainers = "0.29.2"
+testcontainers-modules = { version = "0.16.0", features = ["postgres"] }
+tokio.workspace = true
+tower = { workspace = true, features = ["util"] }

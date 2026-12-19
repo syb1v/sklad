@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/sklad-domain",
+    "crates/sklad-postgres",
+    "crates/sklad-application",
+    "crates/sklad-api",
+    "apps/sklad-server",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+
+[workspace.dependencies]
+anyhow = "1.0.102"
+argon2 = { version = "0.6.0", features = ["getrandom"] }
+axum = { version = "0.8.9", features = ["macros"] }
+base64 = "0.23.1"
+chrono = { version = "0.4.46", features = ["serde"] }
+jsonschema = "0.66.1"
+rust_decimal = { version = "1.43.0", features = ["serde-str"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "rust_decimal", "json", "migrate"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["full"] }
+tower = "0.5.3"
+tower-http = { version = "0.7.1", features = ["trace", "request-id", "cors"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
+uuid = { version = "1.29.3", features = ["v4", "v7", "serde"] }
+
+[profile.dev]
+debug = 1

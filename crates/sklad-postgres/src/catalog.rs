@@ -1,0 +1,431 @@
+use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
+use serde_json::Value;
+use sqlx::PgConnection;
+use sqlx::types::Json as SqlxJson;
+use uuid::Uuid;
+
+use crate::models::{BrandView, CategoryView, ProductView};
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct ProductRow {
+    id: Uuid,
+    article: String,
+    category_id: Uuid,
+    category_name: String,
+    brand_id: Option<Uuid>,
+    brand_name: Option<String>,
+    model: String,
+    attributes: SqlxJson<Value>,
+    purchase_price: Decimal,
+    retail_price: Decimal,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    row_version: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProductWrite {
+    pub id: Uuid,
+    pub article: String,
+    pub category_id: Uuid,
+    pub brand_id: Option<Uuid>,
+    pub model: String,
+    pub attributes: Value,
+    pub purchase_price: Decimal,
+    pub retail_price: Decimal,
+    pub barcodes: Vec<String>,
+}
+
+async fn barcodes_for(
+    conn: &mut PgConnection,
+    product_ids: &[Uuid],
+) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    if product_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT product_id, barcode FROM product_barcodes
+         WHERE product_id = ANY($1) ORDER BY barcode",
+    )
+    .bind(product_ids)
+    .fetch_all(conn)
+    .await
+}
+
+fn into_view(row: ProductRow, barcodes: Vec<String>) -> ProductView {
+    ProductView {
+        id: row.id,
+        article: row.article,
+        category_id: row.category_id,
+        category_name: row.category_name,
+        brand_id: row.brand_id,
+        brand_name: row.brand_name,
+        model: row.model,
+        attributes: row.attributes.0,
+        purchase_price: Some(row.purchase_price),
+        retail_price: row.retail_price,
+        barcodes,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        row_version: row.row_version,
+    }
+}
+
+pub async fn list_categories(conn: &mut PgConnection) -> Result<Vec<CategoryView>, sqlx::Error> {
+    sqlx::query_as::<_, CategoryView>(
+        "SELECT id, name, attribute_schema, created_at, updated_at, row_version
+         FROM categories ORDER BY lower(name)",
+    )
+    .fetch_all(conn)
+    .await
+}
+
+pub async fn get_category(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<CategoryView>, sqlx::Error> {
+    sqlx::query_as::<_, CategoryView>(
+        "SELECT id, name, attribute_schema, created_at, updated_at, row_version
+         FROM categories WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+}
+
+pub async fn insert_category(
+    conn: &mut PgConnection,
+    id: Uuid,
+    name: &str,
+    schema: &Value,
+) -> Result<CategoryView, sqlx::Error> {
+    sqlx::query_as::<_, CategoryView>(
+        "INSERT INTO categories (id, name, attribute_schema)
+         VALUES ($1, $2, $3)
+         RETURNING id, name, attribute_schema, created_at, updated_at, row_version",
+    )
+    .bind(id)
+    .bind(name)
+    .bind(SqlxJson(schema.clone()))
+    .fetch_one(conn)
+    .await
+}
+
+pub async fn update_category(
+    conn: &mut PgConnection,
+    id: Uuid,
+    name: &str,
+    schema: &Value,
+) -> Result<Option<CategoryView>, sqlx::Error> {
+    sqlx::query_as::<_, CategoryView>(
+        "UPDATE categories
+         SET name = $2, attribute_schema = $3, updated_at = now(), row_version = row_version + 1
+         WHERE id = $1
+         RETURNING id, name, attribute_schema, created_at, updated_at, row_version",
+    )
+    .bind(id)
+    .bind(name)
+    .bind(SqlxJson(schema.clone()))
+    .fetch_optional(conn)
+    .await
+}
+
+pub async fn delete_category(conn: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("DELETE FROM categories WHERE id = $1")
+        .bind(id)
+        .execute(conn)
+        .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+pub async fn product_attributes_for_category(
+    conn: &mut PgConnection,
+    category_id: Uuid,
+) -> Result<Vec<(Uuid, Value)>, sqlx::Error> {
+    let rows = sqlx::query_as::<_, (Uuid, SqlxJson<Value>)>(
+        "SELECT id, attributes FROM products WHERE category_id = $1",
+    )
+    .bind(category_id)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows.into_iter().map(|(id, json)| (id, json.0)).collect())
+}
+
+pub async fn list_brands(conn: &mut PgConnection) -> Result<Vec<BrandView>, sqlx::Error> {
+    sqlx::query_as::<_, BrandView>(
+        "SELECT id, name, created_at, updated_at, row_version
+         FROM brands ORDER BY lower(name)",
+    )
+    .fetch_all(conn)
+    .await
+}
+
+pub async fn get_brand(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<BrandView>, sqlx::Error> {
+    sqlx::query_as::<_, BrandView>(
+        "SELECT id, name, created_at, updated_at, row_version FROM brands WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(conn)
+    .await
+}
+
+pub async fn insert_brand(
+    conn: &mut PgConnection,
+    id: Uuid,
+    name: &str,
+) -> Result<BrandView, sqlx::Error> {
+    sqlx::query_as::<_, BrandView>(
+        "INSERT INTO brands (id, name) VALUES ($1, $2)
+         RETURNING id, name, created_at, updated_at, row_version",
+    )
+    .bind(id)
+    .bind(name)
+    .fetch_one(conn)
+    .await
+}
+
+pub async fn update_brand(
+    conn: &mut PgConnection,
+    id: Uuid,
+    name: &str,
+) -> Result<Option<BrandView>, sqlx::Error> {
+    sqlx::query_as::<_, BrandView>(
+        "UPDATE brands SET name = $2, updated_at = now(), row_version = row_version + 1
+         WHERE id = $1
+         RETURNING id, name, created_at, updated_at, row_version",
+    )
+    .bind(id)
+    .bind(name)
+    .fetch_optional(conn)
+    .await
+}
+
+pub async fn delete_brand(conn: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("DELETE FROM brands WHERE id = $1")
+        .bind(id)
+        .execute(conn)
+        .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+pub async fn list_products(
+    conn: &mut PgConnection,
+    search: Option<&str>,
+    category_id: Option<Uuid>,
+    brand_id: Option<Uuid>,
+    cursor: Option<(&str, Uuid)>,
+    limit: i64,
+) -> Result<Vec<ProductView>, sqlx::Error> {
+    let (cursor_article, cursor_id) = match cursor {
+        Some((article, id)) => (Some(article), Some(id)),
+        None => (None, None),
+    };
+    let rows = sqlx::query_as::<_, ProductRow>(
+        "SELECT p.id, p.article, p.category_id, c.name AS category_name,
+                p.brand_id, b.name AS brand_name, p.model, p.attributes,
+                p.purchase_price, p.retail_price, p.created_at, p.updated_at, p.row_version
+         FROM products p
+         JOIN categories c ON c.id = p.category_id
+         LEFT JOIN brands b ON b.id = p.brand_id
+         WHERE ($1::text IS NULL OR lower(p.article) LIKE '%' || lower($1) || '%'
+                OR lower(p.model) LIKE '%' || lower($1) || '%')
+           AND ($2::uuid IS NULL OR p.category_id = $2)
+           AND ($3::uuid IS NULL OR p.brand_id = $3)
+           AND ($4::text IS NULL OR (lower(p.article), p.id) > ($4, $5::uuid))
+         ORDER BY lower(p.article), p.id
+         LIMIT $6",
+    )
+    .bind(search)
+    .bind(category_id)
+    .bind(brand_id)
+    .bind(cursor_article)
+    .bind(cursor_id)
+    .bind(limit)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
+    let barcodes = barcodes_for(conn, &ids).await?;
+
+    let mut views = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id = row.id;
+        let product_barcodes: Vec<String> = barcodes
+            .iter()
+            .filter(|(pid, _)| *pid == id)
+            .map(|(_, barcode)| barcode.clone())
+            .collect();
+        views.push(into_view(row, product_barcodes));
+    }
+    Ok(views)
+}
+
+pub async fn get_product(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<ProductView>, sqlx::Error> {
+    let row = sqlx::query_as::<_, ProductRow>(
+        "SELECT p.id, p.article, p.category_id, c.name AS category_name,
+                p.brand_id, b.name AS brand_name, p.model, p.attributes,
+                p.purchase_price, p.retail_price, p.created_at, p.updated_at, p.row_version
+         FROM products p
+         JOIN categories c ON c.id = p.category_id
+         LEFT JOIN brands b ON b.id = p.brand_id
+         WHERE p.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let barcodes = barcodes_for(conn, &[row.id]).await?;
+    Ok(Some(into_view(
+        row,
+        barcodes.into_iter().map(|(_, b)| b).collect(),
+    )))
+}
+
+pub async fn get_product_by_barcode(
+    conn: &mut PgConnection,
+    barcode: &str,
+) -> Result<Option<ProductView>, sqlx::Error> {
+    let id: Option<Uuid> =
+        sqlx::query_scalar("SELECT product_id FROM product_barcodes WHERE barcode = $1")
+            .bind(barcode)
+            .fetch_optional(&mut *conn)
+            .await?;
+    match id {
+        Some(id) => get_product(conn, id).await,
+        None => Ok(None),
+    }
+}
+
+pub async fn insert_product(
+    conn: &mut PgConnection,
+    product: &ProductWrite,
+) -> Result<ProductView, sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO products
+            (id, article, category_id, brand_id, model, attributes, purchase_price, retail_price)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+    )
+    .bind(product.id)
+    .bind(&product.article)
+    .bind(product.category_id)
+    .bind(product.brand_id)
+    .bind(&product.model)
+    .bind(SqlxJson(product.attributes.clone()))
+    .bind(product.purchase_price)
+    .bind(product.retail_price)
+    .execute(&mut *conn)
+    .await?;
+
+    for barcode in &product.barcodes {
+        sqlx::query("INSERT INTO product_barcodes (barcode, product_id) VALUES ($1, $2)")
+            .bind(barcode)
+            .bind(product.id)
+            .execute(&mut *conn)
+            .await?;
+    }
+
+    get_product(conn, product.id)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)
+}
+
+pub async fn update_product(
+    conn: &mut PgConnection,
+    product: &ProductWrite,
+    expected_version: i64,
+) -> Result<Option<ProductView>, sqlx::Error> {
+    let updated = sqlx::query(
+        "UPDATE products
+         SET article = $2, category_id = $3, brand_id = $4, model = $5, attributes = $6,
+             purchase_price = $7, retail_price = $8, updated_at = now(), row_version = row_version + 1
+         WHERE id = $1 AND row_version = $9",
+    )
+    .bind(product.id)
+    .bind(&product.article)
+    .bind(product.category_id)
+    .bind(product.brand_id)
+    .bind(&product.model)
+    .bind(SqlxJson(product.attributes.clone()))
+    .bind(product.purchase_price)
+    .bind(product.retail_price)
+    .bind(expected_version)
+    .execute(&mut *conn)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Ok(None);
+    }
+    get_product(conn, product.id).await
+}
+
+pub async fn add_barcode(
+    conn: &mut PgConnection,
+    product_id: Uuid,
+    barcode: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO product_barcodes (barcode, product_id) VALUES ($1, $2)")
+        .bind(barcode)
+        .bind(product_id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+pub async fn delete_barcode(
+    conn: &mut PgConnection,
+    product_id: Uuid,
+    barcode: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("DELETE FROM product_barcodes WHERE product_id = $1 AND barcode = $2")
+        .bind(product_id)
+        .bind(barcode)
+        .execute(conn)
+        .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+pub async fn delete_product(conn: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("DELETE FROM products WHERE id = $1")
+        .bind(id)
+        .execute(conn)
+        .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+pub async fn category_name_exists(
+    conn: &mut PgConnection,
+    name: &str,
+    except_id: Option<Uuid>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM categories WHERE lower(name) = lower($1)
+                       AND ($2::uuid IS NULL OR id <> $2))",
+    )
+    .bind(name)
+    .bind(except_id)
+    .fetch_one(conn)
+    .await
+}
+
+pub async fn brand_name_exists(
+    conn: &mut PgConnection,
+    name: &str,
+    except_id: Option<Uuid>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM brands WHERE lower(name) = lower($1)
+                       AND ($2::uuid IS NULL OR id <> $2))",
+    )
+    .bind(name)
+    .bind(except_id)
+    .fetch_one(conn)
+    .await
+}
