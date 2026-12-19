@@ -1,0 +1,32 @@
+# Rust / Cargo
+target/
+**/target/
+
+# Node / frontend
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+*.tsbuildinfo
+.vite/
+
+# SQLx offline cache (.sqlx) is intentionally committed for cargo sqlx prepare --check.
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Local databases and runtime data
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
