@@ -18,6 +18,8 @@ argon2 = { version = "0.6.0", features = ["getrandom"] }
 axum = { version = "0.8.9", features = ["macros", "multipart"] }
 base64 = "0.23.1"
 chrono = { version = "0.4.46", features = ["serde"] }
+dotenvy = "0.15.7"
+include_dir = "0.7.4"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 jsonschema = "0.66.1"
 rust_decimal = { version = "1.43.0", features = ["serde-str"] }

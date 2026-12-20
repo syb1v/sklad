@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 axum.workspace = true
 chrono.workspace = true
+include_dir = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sklad-application = { path = "../sklad-application" }
@@ -22,3 +23,6 @@ testcontainers = "0.29.2"
 testcontainers-modules = { version = "0.16.0", features = ["postgres"] }
 tokio.workspace = true
 tower = { workspace = true, features = ["util"] }
+
+[features]
+embed-ui = ["dep:include_dir"]

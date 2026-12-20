@@ -64,6 +64,18 @@ npm --prefix apps/web run dev
 Первый администратор создаётся только если таблица `users` пуста. Пароль задаётся в окружении и
 в репозиторий не попадает. Для HTTPS-развёртывания включите `COOKIE_SECURE=true`.
 
+## Сборка локального бинарника с встроенным web-интерфейсом
+
+```bash
+npm --prefix apps/web run build
+cargo build --release -p sklad-server --features embed-ui
+# бинарник: target/release/sklad-server
+```
+
+Флаг `embed-ui` встраивает `apps/web/dist` в бинарник: API и web отдаются с одного порта
+(`BIND_ADDR`, по умолчанию `0.0.0.0:8090`). Переменные окружения можно положить в `.env` рядом
+с бинарником или в текущем каталоге. Обычная сборка без флага `embed-ui` web не встраивает.
+
 ## Проверки
 
 ```bash

@@ -19,6 +19,8 @@ dist/
 
 # Local databases and runtime data
 data/
+target/
+release/
 *.sqlite
 *.sqlite3
 *.db

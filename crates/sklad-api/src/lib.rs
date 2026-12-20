@@ -1,6 +1,8 @@
 pub mod error;
 pub mod extract;
 pub mod handlers;
+#[cfg(feature = "embed-ui")]
+pub mod ui;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
@@ -17,7 +19,7 @@ pub struct AppState {
 }
 
 pub fn build_router(state: AppState) -> Router {
-    Router::new()
+    let router = Router::new()
         .route("/api/v1/health", get(handlers::health))
         .route("/api/v1/auth/login", post(handlers::login))
         .route("/api/v1/auth/logout", post(handlers::logout))
@@ -130,5 +132,13 @@ pub fn build_router(state: AppState) -> Router {
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(PropagateRequestIdLayer::x_request_id())
         .layer(TraceLayer::new_for_http())
-        .with_state(state)
+        .with_state(state);
+    #[cfg(feature = "embed-ui")]
+    {
+        router.fallback(ui::serve)
+    }
+    #[cfg(not(feature = "embed-ui"))]
+    {
+        router
+    }
 }
