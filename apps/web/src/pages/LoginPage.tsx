@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { api, errorText, type LoginResponse, type Me } from "../api";
+import { api, errorText, isDesktopRuntime, setDesktopToken, type LoginResponse, type Me } from "../api";
 import { ErrorBanner, Icon } from "../components";
 
 export function LoginPage({
@@ -19,7 +19,9 @@ export function LoginPage({
     try {
       const response = await api<LoginResponse>("/auth/login", {
         body: { login, password },
+        desktop: isDesktopRuntime(),
       });
+      if (response.token) setDesktopToken(response.token);
       onLogin(
         { id: response.user.id, login: response.user.login, role: response.user.role },
         response.csrf_token,

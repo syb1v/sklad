@@ -11,7 +11,7 @@ import {
   type Product,
   type ProductImage,
 } from "../api";
-import { DataTable, ErrorBanner, Icon, Modal, Notice } from "../components";
+import { AuthImage, DataTable, ErrorBanner, Icon, Modal, Notice } from "../components";
 
 export function CatalogPage({ user }: { user: Me }) {
   const canWrite = user.role !== "cashier";
@@ -69,11 +69,7 @@ export function CatalogPage({ user }: { user: Me }) {
         cell: ({ row }) => (
           <div className="product-cell">
             {row.original.images?.[0] ? (
-              <img
-                className="thumb"
-                src={`/api/v1/product-images/${row.original.images[0].id}`}
-                alt=""
-              />
+              <AuthImage className="thumb" imageId={row.original.images[0].id} />
             ) : (
               <span className="thumb thumb-empty">нет фото</span>
             )}
@@ -494,7 +490,7 @@ function ProductForm({
             <div className="image-grid">
               {images.map((image) => (
                 <div className="image-tile" key={image.id}>
-                  <img src={`/api/v1/product-images/${image.id}`} alt="" />
+                  <AuthImage className="image-tile-img" imageId={image.id} />
                   <div className="image-tile-foot">
                     <span>#{image.position}</span>
                     <button

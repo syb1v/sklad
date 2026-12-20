@@ -5,7 +5,8 @@ import {
   type ColumnDef,
   type StockFeatures,
 } from "@tanstack/react-table";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { fetchImageBlob } from "./api";
 
 export function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const paths: Record<string, ReactNode> = {
@@ -216,4 +217,35 @@ export function Delta({ value }: { value: number }) {
       {value}
     </span>
   );
+}
+
+
+export function AuthImage({
+  imageId,
+  className,
+  alt = "",
+}: {
+  imageId: string;
+  className?: string;
+  alt?: string;
+}) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    let objectUrl: string | null = null;
+    setUrl(null);
+    fetchImageBlob(imageId)
+      .then((blob) => {
+        if (!active) return;
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [imageId]);
+  if (!url) return <span className={`${className ?? ""} image-placeholder`} aria-hidden="true" />;
+  return <img className={className} src={url} alt={alt} />;
 }

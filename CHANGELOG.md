@@ -7,6 +7,26 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-21
+
+### Added
+
+- Tauri 2 desktop-клиент `apps/desktop`: отдельное окно приложения, встроенный React-интерфейс.
+- Автозапуск локального API-бинарника `sklad` рядом с desktop-приложением (если порт 18090 свободен).
+- Desktop-аутентификация: Bearer-сессия (без cookie) и загрузка фото с Authorization.
+- CORS для запросов из Tauri WebView.
+- Сборка release-бинарника с встроенным web UI (`--features embed-ui`).
+
+### Changed
+
+- Версия поднята до `0.5.0`.
+- В desktop-режиме `api.ts` использует `http://127.0.0.1:18090/api/v1`, токен сессии и blob-загрузку изображений.
+
+### Notes
+
+- Tauri-клиент пока использует тот же web UI внутри WebView; офлайн-очередь в Tauri работает через
+  существующий PWA-слой. Перенос очереди на SQLite — следующий этап.
+
 ## [0.4.0] - 2026-12-20
 
 ### Added
@@ -76,7 +96,8 @@
 - Офлайн-касса, Telegram-бот, COM-сканер и камера остаются в M2–M4 по `docs/ROADMAP.md`.
 - Локальный тестовый сервер запускается с `BOOTSTRAP_ADMIN_*`; пароли в репозиторий не входят.
 
-[Unreleased]: https://github.com/syb1v/sklad/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/syb1v/sklad/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/syb1v/sklad/releases/tag/v0.5.0
 [0.4.0]: https://github.com/syb1v/sklad/releases/tag/v0.4.0
 [0.3.0]: https://github.com/syb1v/sklad/releases/tag/v0.3.0
 [0.2.0]: https://github.com/syb1v/sklad/releases/tag/v0.2.0

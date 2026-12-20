@@ -34,4 +34,11 @@ fn version_is_consistent_across_files() {
         web.contains(&format!("\"version\": \"{version}\"")),
         "web package version differs from VERSION"
     );
+
+    let tauri = fs::read_to_string(root.join("apps/desktop/src-tauri/tauri.conf.json"))
+        .expect("tauri.conf.json");
+    assert!(
+        tauri.contains(&format!("\"version\": \"{version}\"")),
+        "Tauri config version differs from VERSION"
+    );
 }

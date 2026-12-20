@@ -250,7 +250,27 @@ export class ApiError extends Error {
 }
 
 const CSRF_KEY = "sklad_csrf";
+const DESKTOP_TOKEN_KEY = "sklad_desktop_token";
 let memoryCsrf = sessionStorage.getItem(CSRF_KEY) ?? "";
+
+export function isDesktopRuntime(): boolean {
+  if (typeof window === "undefined") return false;
+  const w = window as unknown as Record<string, unknown>;
+  return "__TAURI_INTERNALS__" in w || "__TAURI__" in w;
+}
+
+export function apiBaseUrl(): string {
+  if (!isDesktopRuntime()) return "/api/v1";
+  try {
+    return localStorage.getItem("sklad_api_base") || "http://127.0.0.1:18090/api/v1";
+  } catch {
+    return "http://127.0.0.1:18090/api/v1";
+  }
+}
+
+export function apiUrl(path: string): string {
+  return `${apiBaseUrl()}${path.startsWith("/") ? path : `/${path}`}`;
+}
 
 export function getCsrfToken(): string {
   return memoryCsrf;
@@ -262,6 +282,23 @@ export function setCsrfToken(token: string): void {
     sessionStorage.setItem(CSRF_KEY, token);
   } else {
     sessionStorage.removeItem(CSRF_KEY);
+  }
+}
+
+export function getDesktopToken(): string {
+  try {
+    return localStorage.getItem(DESKTOP_TOKEN_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setDesktopToken(token: string): void {
+  try {
+    if (token) localStorage.setItem(DESKTOP_TOKEN_KEY, token);
+    else localStorage.removeItem(DESKTOP_TOKEN_KEY);
+  } catch {
+    // localStorage may be unavailable
   }
 }
 
@@ -297,13 +334,16 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   }
   if (options.idempotencyKey) headers.set("Idempotency-Key", options.idempotencyKey);
   if (options.desktop) headers.set("X-Client", "desktop");
+  const desktop = isDesktopRuntime();
+  const desktopToken = getDesktopToken();
+  if (desktop && desktopToken) headers.set("Authorization", `Bearer ${desktopToken}`);
 
   let response: Response;
   try {
-    response = await fetch(`/api/v1${path}`, {
+    response = await fetch(apiUrl(path), {
       method,
       headers,
-      credentials: "include",
+      credentials: desktop ? "omit" : "include",
       body:
         options.body === undefined
           ? undefined
@@ -342,6 +382,20 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     );
   }
   return payload as T;
+}
+
+export async function fetchImageBlob(imageId: string): Promise<Blob> {
+  const headers = new Headers();
+  if (isDesktopRuntime()) {
+    const token = getDesktopToken();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+  }
+  const response = await fetch(apiUrl(`/product-images/${imageId}`), {
+    headers,
+    credentials: isDesktopRuntime() ? "omit" : "include",
+  });
+  if (!response.ok) throw new Error(`image ${response.status}`);
+  return response.blob();
 }
 
 export function errorText(error: unknown): string {

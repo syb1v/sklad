@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import {
   api,
   getCsrfToken,
+  getDesktopToken,
   roleLabel,
   setCsrfToken,
+  setDesktopToken,
   type Me,
 } from "./api";
 import {
@@ -51,7 +53,7 @@ function defaultPage(role: Me["role"]): PageKey {
 
 export function App() {
   const [user, setUser] = useState<Me | null>(null);
-  const [checking, setChecking] = useState(Boolean(getCsrfToken()));
+  const [checking, setChecking] = useState(Boolean(getCsrfToken() || getDesktopToken()));
   const [page, setPage] = useState<PageKey>("warehouse");
 
   const [outbox, setOutbox] = useState<OutboxOp[]>([]);
@@ -69,12 +71,13 @@ export function App() {
 
   const clearSession = useCallback(() => {
     setCsrfToken("");
+    setDesktopToken("");
     clearOfflineUser();
     setUser(null);
   }, []);
 
   useEffect(() => {
-    if (!getCsrfToken()) return;
+    if (!getCsrfToken() && !getDesktopToken()) return;
     let cancelled = false;
     api<Me>("/auth/me")
       .then((me) => {
@@ -173,7 +176,7 @@ export function App() {
         </nav>
         <div className="sidebar-foot">
           Версия
-          <span className="mono">{__APP_VERSION__} · API</span>
+          <span className="mono">{__APP_VERSION__} · Desktop</span>
           <div className="sidebar-barcode" aria-hidden="true">
             {BARCODE_WIDTHS.map((width, index) => (
               <span key={index} style={{ width: `${width + 1}px`, flex: "none" }} />

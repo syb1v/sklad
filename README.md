@@ -5,7 +5,7 @@
 категориям и центральная PostgreSQL как единственный источник истины.
 
 - Репозиторий: <https://github.com/syb1v/sklad>
-- Текущая версия: [`VERSION`](VERSION) — `0.4.0`
+- Текущая версия: [`VERSION`](VERSION) — `0.5.0`
 - История изменений: [`CHANGELOG.md`](CHANGELOG.md)
 
 ## Статус
@@ -16,7 +16,7 @@
 для внешнего бота, офлайн-очередь PWA. Интерфейс сгруппирован в 5 разделов: Касса, Заказы,
 Каталог, Склад, Настройки.
 
-Следующие этапы: Tauri-клиент с локальной SQLite-очередью, эксплуатационный контур. Telegram-бот
+Tauri 2 desktop-клиент добавлен (окно приложения, встроенный web UI, запуск локального API как sidecar). Следующие этапы: перенос офлайн-очереди в SQLite внутри Tauri и эксплуатационный контур. Telegram-бот
 не разрабатывается — внешний бот интегрируется по [`docs/INTEGRATION.md`](docs/INTEGRATION.md).
 Текущее состояние — [`docs/PLAN.md`](docs/PLAN.md).
 
@@ -75,6 +75,22 @@ cargo build --release -p sklad-server --features embed-ui
 Флаг `embed-ui` встраивает `apps/web/dist` в бинарник: API и web отдаются с одного порта
 (`BIND_ADDR`, по умолчанию `0.0.0.0:8090`). Переменные окружения можно положить в `.env` рядом
 с бинарником или в текущем каталоге. Обычная сборка без флага `embed-ui` web не встраивает.
+
+## Запуск desktop-приложения Tauri
+
+```bash
+# из папки release (рядом лежат sklad и sklad-desktop)
+./sklad-desktop
+```
+
+`sklad-desktop` — окно Tauri 2. Если локальный API на 18090 не запущен, приложение само запускает
+соседний бинарник `sklad` (PostgreSQL должен быть поднят: `docker start sklad-pg`). Для сборки:
+
+```bash
+npm --prefix apps/web run build
+cargo build --release --manifest-path apps/desktop/src-tauri/Cargo.toml
+cargo build --release -p sklad-server --features embed-ui
+```
 
 ## Проверки
 
@@ -138,7 +154,7 @@ verification/              SQL-проверки схемы, race-тест, гр�
 
 ## Версионирование
 
-Используется SemVer и теги `vX.Y.Z`. Версия `0.4.0` синхронизирована в `VERSION`, `Cargo.toml`,
+Используется SemVer и теги `vX.Y.Z`. Версия `0.5.0` синхронизирована в `VERSION`, `Cargo.toml`,
 `apps/web/package.json`, `apps/web/package-lock.json` и `CHANGELOG.md`; тест
 `apps/sklad-server/tests/version.rs` проверяет согласованность. Порядок выпуска — в
 [`docs/VERSIONING.md`](docs/VERSIONING.md).

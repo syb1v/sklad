@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Main SKLAD window",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

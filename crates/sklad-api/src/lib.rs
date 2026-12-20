@@ -8,6 +8,7 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::routing::{delete, get, patch, post};
 use sklad_application::Service;
+use tower_http::cors::{Any, CorsLayer};
 use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::trace::TraceLayer;
 
@@ -128,6 +129,12 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/orders/{id}/cancel", post(handlers::cancel_order))
         .route("/api/v1/orders/{id}/fulfill", post(handlers::fulfill_order))
         .route("/api/v1/offline/sync", post(handlers::offline_sync))
+        .layer(
+            CorsLayer::new()
+                .allow_origin(Any)
+                .allow_methods(Any)
+                .allow_headers(Any),
+        )
         .layer(DefaultBodyLimit::max(12 * 1024 * 1024))
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(PropagateRequestIdLayer::x_request_id())
