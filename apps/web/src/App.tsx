@@ -41,7 +41,7 @@ const NAV: NavItem[] = [
   { key: "sale", label: "Касса", icon: "sale", roles: ["admin", "manager", "cashier"] },
   { key: "orders", label: "Заказы", icon: "receipt", roles: ["admin", "manager", "cashier", "storekeeper"] },
   { key: "catalog", label: "Каталог", icon: "product", roles: ["admin", "manager", "cashier", "storekeeper"] },
-  { key: "warehouse", label: "Склад", icon: "stock", roles: ["admin", "manager", "cashier", "storekeeper"] },
+  { key: "warehouse", label: "Склад", icon: "stock", roles: ["admin", "manager", "storekeeper"] },
   { key: "settings", label: "Настройки", icon: "places", roles: ["admin", "manager", "cashier", "storekeeper"] },
 ];
 

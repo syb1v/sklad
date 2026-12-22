@@ -2,26 +2,24 @@ import { useState } from "react";
 import type { Me } from "../api";
 import { JournalPage } from "./JournalPage";
 import { ReceiptPage } from "./ReceiptPage";
-import { StockPage } from "./StockPage";
 import { TransfersPage } from "./TransfersPage";
 import { WriteoffPage } from "./WriteoffPage";
 
-type WarehouseTab = "stock" | "receipt" | "writeoff" | "transfers" | "journal";
+type WarehouseTab = "receipt" | "writeoff" | "transfers" | "journal";
 
 export function WarehousePage({ user }: { user: Me }) {
   const canManageStock = user.role !== "cashier";
-  const tabs: Array<[WarehouseTab, string]> = [
-    ["stock", "Остатки"],
-    ...(canManageStock
-      ? ([
-          ["receipt", "Приход"],
-          ["writeoff", "Списание"],
-          ["transfers", "Перемещения"],
-          ["journal", "Журнал"],
-        ] as Array<[WarehouseTab, string]>)
-      : []),
-  ];
-  const [tab, setTab] = useState<WarehouseTab>("stock");
+  const tabs: Array<[WarehouseTab, string]> = canManageStock
+    ? [
+        ["receipt", "Приход"],
+        ["writeoff", "Списание"],
+        ["transfers", "Перемещения"],
+        ["journal", "Журнал"],
+      ]
+    : [];
+  const [tab, setTab] = useState<WarehouseTab>("receipt");
+
+  if (!canManageStock) return null;
 
   return (
     <>
@@ -39,11 +37,10 @@ export function WarehousePage({ user }: { user: Me }) {
           </button>
         ))}
       </div>
-      {tab === "stock" && <StockPage user={user} />}
-      {tab === "receipt" && canManageStock && <ReceiptPage />}
-      {tab === "writeoff" && canManageStock && <WriteoffPage />}
-      {tab === "transfers" && canManageStock && <TransfersPage user={user} />}
-      {tab === "journal" && canManageStock && <JournalPage />}
+      {tab === "receipt" && <ReceiptPage />}
+      {tab === "writeoff" && <WriteoffPage />}
+      {tab === "transfers" && <TransfersPage user={user} />}
+      {tab === "journal" && <JournalPage />}
     </>
   );
 }

@@ -3,43 +3,75 @@ import type { ColumnDef, StockFeatures } from "@tanstack/react-table";
 import {
   api,
   errorText,
+  fetchAllPages,
   formatMoney,
   type AttributeField,
   type Brand,
   type Category,
   type Me,
-  type Page,
   type Product,
-  type ProductImage,
+  type StockBalance,
+  type Warehouse,
 } from "../api";
-import { AuthImage, DataTable, ErrorBanner, Icon, Modal } from "../components";
+import { AuthImage, DataTable, ErrorBanner, Icon, Modal, Qty } from "../components";
+import { ProductForm } from "../ProductForm";
+import {
+  buildCatalogRows,
+  filterCatalogRows,
+  sortCatalogRows,
+  summarizeCatalogRows,
+  type CatalogRow,
+  type CatalogSortKey,
+  type SortDirection,
+  type StockStatusFilter,
+} from "../productCatalog";
 import { toast } from "../toast";
+
+const PAGE_SIZE = 100;
 
 export function CatalogPage({ user }: { user: Me }) {
   const canWrite = user.role !== "cashier";
   const [products, setProducts] = useState<Product[]>([]);
+  const [balances, setBalances] = useState<StockBalance[]>([]);
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [brands, setBrands] = useState<Brand[]>([]);
   const [search, setSearch] = useState("");
+  const [categoryId, setCategoryId] = useState("");
+  const [brandId, setBrandId] = useState("");
+  const [warehouseId, setWarehouseId] = useState("");
+  const [stockFilter, setStockFilter] = useState<StockStatusFilter>("all");
+  const [sort, setSort] = useState<{ key: CatalogSortKey; dir: SortDirection }>({
+    key: "article",
+    dir: "asc",
+  });
+  const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Product | null | "new">(null);
   const [meta, setMeta] = useState<"categories" | "brands" | null>(null);
 
-  const loadProducts = useCallback(async (query = "") => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams({ limit: "200", include_images: "true" });
-      if (query.trim()) params.set("search", query.trim());
-      const [page, cats, brandList] = await Promise.all([
-        api<Page<Product>>(`/products?${params}`),
+      const [productList, balanceList, cats, brandList, warehouseList] = await Promise.all([
+        fetchAllPages<Product>("/products?include_images=true"),
+        fetchAllPages<StockBalance>("/stock/balances"),
         api<Category[]>("/categories"),
         api<Brand[]>("/brands"),
+        api<Warehouse[]>("/warehouses"),
       ]);
-      setProducts(page.items);
+      setProducts(productList);
+      setBalances(balanceList);
       setCategories(cats);
       setBrands(brandList);
+      setWarehouses(warehouseList);
+      setWarehouseId((current) => {
+        if (current) return current;
+        const active = warehouseList.find((warehouse) => warehouse.is_active);
+        return active?.id ?? "all";
+      });
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -48,73 +80,149 @@ export function CatalogPage({ user }: { user: Me }) {
   }, []);
 
   useEffect(() => {
-    void loadProducts();
-  }, [loadProducts]);
+    void load();
+  }, [load]);
 
-  function submitSearch(event: FormEvent) {
-    event.preventDefault();
-    void loadProducts(search);
+  useEffect(() => {
+    setPage(0);
+  }, [search, categoryId, brandId, warehouseId, stockFilter, sort]);
+
+  const rows = useMemo(
+    () => buildCatalogRows(products, balances, warehouseId),
+    [products, balances, warehouseId],
+  );
+  const filteredRows = useMemo(
+    () =>
+      filterCatalogRows(rows, {
+        search,
+        categoryId,
+        brandId,
+        stock: stockFilter,
+      }),
+    [rows, search, categoryId, brandId, stockFilter],
+  );
+  const sortedRows = useMemo(
+    () => sortCatalogRows(filteredRows, sort.key, sort.dir),
+    [filteredRows, sort],
+  );
+  const summary = useMemo(() => summarizeCatalogRows(filteredRows), [filteredRows]);
+  const totalPages = Math.max(1, Math.ceil(sortedRows.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages - 1);
+  const visibleRows = useMemo(
+    () => sortedRows.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE),
+    [sortedRows, currentPage],
+  );
+
+  function toggleSort(key: CatalogSortKey) {
+    setSort((current) =>
+      current.key === key
+        ? { key, dir: current.dir === "asc" ? "desc" : "asc" }
+        : {
+            key,
+            dir: ["retail", "purchase", "onHand", "available", "order"].includes(key)
+              ? "desc"
+              : "asc",
+          },
+    );
+  }
+
+  function resetFilters() {
+    setSearch("");
+    setCategoryId("");
+    setBrandId("");
+    setStockFilter("all");
   }
 
   const showPurchase = user.role !== "cashier";
-  const columns = useMemo(() => {
-    const result: ColumnDef<StockFeatures, Product>[] = [
+  const columns = useMemo<ColumnDef<StockFeatures, CatalogRow>[]>(() => {
+    const sortHeader = (label: string, key: CatalogSortKey) => (
+      <button
+        type="button"
+        className={`sort-button${sort.key === key ? " active" : ""}`}
+        onClick={() => toggleSort(key)}
+        aria-label={`Сортировать по «${label}»`}
+      >
+        {label}
+        <span className="sort-arrow" aria-hidden="true">
+          {sort.key === key ? (sort.dir === "asc" ? "↑" : "↓") : "↕"}
+        </span>
+      </button>
+    );
+    const result: ColumnDef<StockFeatures, CatalogRow>[] = [
       {
-        accessorKey: "article",
-        header: "Артикул",
-        cell: (info) => <span className="mono">{String(info.getValue() ?? "")}</span>,
+        id: "article",
+        header: () => sortHeader("Артикул", "article"),
+        cell: ({ row }) => <span className="mono">{row.original.product.article}</span>,
       },
       {
         id: "name",
-        header: "Товар",
-        cell: ({ row }) => (
-          <div className="product-cell">
-            {row.original.images?.[0] ? (
-              <AuthImage className="thumb" imageId={row.original.images[0].id} />
-            ) : (
-              <span className="thumb thumb-empty">нет фото</span>
-            )}
-            <div>
-              <div className="cell-title">{row.original.name}</div>
-              <div className="cell-sub">
-                {row.original.model} · {row.original.brand_name ?? "Без бренда"} ·{" "}
-                {row.original.category_name}
+        header: () => sortHeader("Товар", "name"),
+        cell: ({ row }) => {
+          const { product } = row.original;
+          return (
+            <div className="product-cell">
+              {product.images?.[0] ? (
+                <AuthImage className="thumb" imageId={product.images[0].id} />
+              ) : (
+                <span className="thumb thumb-empty">нет фото</span>
+              )}
+              <div>
+                <div className="cell-title">{product.name}</div>
+                <div className="cell-sub">{product.model}</div>
+                {product.barcodes.length > 0 && (
+                  <div className="cell-sub mono">{product.barcodes.join(" · ")}</div>
+                )}
               </div>
             </div>
-          </div>
-        ),
+          );
+        },
       },
       {
-        id: "barcodes",
-        header: "Штрихкоды",
-        cell: ({ row }) =>
-          row.original.barcodes.length > 0 ? (
-            <div className="stack" style={{ gap: 4 }}>
-              {row.original.barcodes.map((barcode) => (
-                <span key={barcode} className="mono">
-                  {barcode}
-                </span>
-              ))}
-            </div>
-          ) : (
-            <span className="muted">нет</span>
-          ),
+        id: "brand",
+        header: () => sortHeader("Бренд", "brand"),
+        cell: ({ row }) => row.original.product.brand_name ?? <span className="muted">—</span>,
       },
       {
-        accessorKey: "retail_price",
-        header: "Розница",
-        cell: (info) => <span className="mono">{formatMoney(info.getValue() as string | undefined)} ₽</span>,
+        id: "category",
+        header: () => sortHeader("Категория", "category"),
+        cell: ({ row }) => row.original.product.category_name,
       },
     ];
     if (showPurchase) {
-      result.splice(3, 0, {
-        accessorKey: "purchase_price",
-        header: "Закупка",
-        cell: (info) => (
-          <span className="mono muted">{formatMoney(info.getValue() as string | undefined)} ₽</span>
+      result.push({
+        id: "purchase",
+        header: () => sortHeader("Закупка", "purchase"),
+        cell: ({ row }) => (
+          <span className="mono muted">
+            {formatMoney(row.original.product.purchase_price)} ₽
+          </span>
         ),
       });
     }
+    result.push(
+      {
+        id: "retail",
+        header: () => sortHeader("Розница", "retail"),
+        cell: ({ row }) => (
+          <span className="mono">{formatMoney(row.original.product.retail_price)} ₽</span>
+        ),
+      },
+      {
+        id: "onHand",
+        header: () => sortHeader("Наличие", "onHand"),
+        cell: ({ row }) => <Qty value={row.original.onHand} />,
+      },
+      {
+        id: "available",
+        header: () => sortHeader("Доступно", "available"),
+        cell: ({ row }) => <Qty value={row.original.available} />,
+      },
+      {
+        id: "order",
+        header: () => sortHeader("Резерв", "order"),
+        cell: ({ row }) => <Qty value={row.original.orderQty} />,
+      },
+    );
     if (canWrite) {
       result.push({
         id: "actions",
@@ -124,7 +232,7 @@ export function CatalogPage({ user }: { user: Me }) {
             <button
               className="button button-ghost button-small"
               type="button"
-              onClick={() => setEditing(row.original)}
+              onClick={() => setEditing(row.original.product)}
             >
               Изменить
             </button>
@@ -133,14 +241,18 @@ export function CatalogPage({ user }: { user: Me }) {
       });
     }
     return result;
-  }, [canWrite, showPurchase]);
+  }, [canWrite, showPurchase, sort]);
+
+  const hasFilters = Boolean(search || categoryId || brandId || stockFilter !== "all");
+  const startIndex = sortedRows.length === 0 ? 0 : currentPage * PAGE_SIZE + 1;
+  const endIndex = Math.min((currentPage + 1) * PAGE_SIZE, sortedRows.length);
 
   return (
     <>
       <div className="page-head">
         <div>
-          <h2>Товары</h2>
-          <p>Товары, цены, штрихкоды и характеристики.</p>
+          <h2>Товары и остатки</h2>
+          <p>Каталог, цены и остатки по складам.</p>
         </div>
         {canWrite && (
           <div className="page-actions">
@@ -161,38 +273,142 @@ export function CatalogPage({ user }: { user: Me }) {
       <ErrorBanner message={error} />
       {loading && <div className="loading-line" />}
 
-      <form className="toolbar" onSubmit={submitSearch}>
+      <div className="summary-strip">
+        <div className="summary-item">
+          <span className="label">Позиций в выборке</span>
+          <strong className="value">{summary.positions}</strong>
+          <span className="hint">товаров</span>
+        </div>
+        <div className="summary-item">
+          <span className="label">Всего на складе</span>
+          <strong className="value">{summary.onHand}</strong>
+          <span className="hint">единиц</span>
+        </div>
+        <div className="summary-item">
+          <span className="label">Доступно к продаже</span>
+          <strong className="value">{summary.available}</strong>
+          <span className="hint">единиц</span>
+        </div>
+        <div className="summary-item">
+          <span className="label">Резерв заказов</span>
+          <strong className="value">{summary.orders}</strong>
+          <span className="hint">единиц</span>
+        </div>
+      </div>
+
+      <div className="toolbar catalog-toolbar">
         <label className="field grow">
-          <span>Поиск по артикулу или модели</span>
+          <span>Поиск</span>
           <input
             className="input"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Например, ART-001 или iPhone"
+            placeholder="Артикул, название, модель или штрихкод"
           />
         </label>
-        <button className="button button-secondary" type="submit">
-          Найти
-        </button>
-        {search && (
-          <button
-            className="button button-ghost"
-            type="button"
-            onClick={() => {
-              setSearch("");
-              void loadProducts("");
-            }}
+        <label className="field">
+          <span>Категория</span>
+          <select
+            className="select"
+            value={categoryId}
+            onChange={(event) => setCategoryId(event.target.value)}
           >
+            <option value="">Все категории</option>
+            {categories.map((category) => (
+              <option key={category.id} value={category.id}>
+                {category.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>Бренд</span>
+          <select
+            className="select"
+            value={brandId}
+            onChange={(event) => setBrandId(event.target.value)}
+          >
+            <option value="">Все бренды</option>
+            {brands.map((brand) => (
+              <option key={brand.id} value={brand.id}>
+                {brand.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>Склад</span>
+          <select
+            className="select"
+            value={warehouseId}
+            onChange={(event) => setWarehouseId(event.target.value)}
+          >
+            <option value="all">Все склады</option>
+            {warehouses.map((warehouse) => (
+              <option key={warehouse.id} value={warehouse.id}>
+                {warehouse.name} {warehouse.is_active ? "" : "(отключён)"}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>Наличие</span>
+          <select
+            className="select"
+            value={stockFilter}
+            onChange={(event) => setStockFilter(event.target.value as StockStatusFilter)}
+          >
+            <option value="all">Все товары</option>
+            <option value="in">Есть остаток</option>
+            <option value="out">Нет остатка</option>
+          </select>
+        </label>
+        {hasFilters && (
+          <button className="button button-ghost" type="button" onClick={resetFilters}>
             Сбросить
           </button>
         )}
-      </form>
+        <button className="button button-secondary" type="button" onClick={() => void load()}>
+          <Icon name="refresh" />
+          Обновить
+        </button>
+      </div>
 
       <DataTable
         columns={columns}
-        data={products}
-        empty={loading ? "Загрузка…" : "Товаров пока нет. Добавьте первую карточку."}
+        data={visibleRows}
+        empty={loading ? "Загрузка…" : "Товаров нет или фильтры ничего не нашли."}
+        minWidth={1100}
       />
+
+      {sortedRows.length > PAGE_SIZE && (
+        <div className="pagination">
+          <span className="muted">
+            Показано {startIndex}–{endIndex} из {sortedRows.length}
+          </span>
+          <div className="pagination-actions">
+            <button
+              className="button button-secondary button-small"
+              type="button"
+              disabled={currentPage === 0}
+              onClick={() => setPage((value) => Math.max(0, value - 1))}
+            >
+              Назад
+            </button>
+            <span className="mono">
+              {currentPage + 1} / {totalPages}
+            </span>
+            <button
+              className="button button-secondary button-small"
+              type="button"
+              disabled={currentPage >= totalPages - 1}
+              onClick={() => setPage((value) => Math.min(totalPages - 1, value + 1))}
+            >
+              Вперёд
+            </button>
+          </div>
+        </div>
+      )}
 
       {editing !== null && (
         <ProductForm
@@ -203,7 +419,7 @@ export function CatalogPage({ user }: { user: Me }) {
           onSaved={() => {
             setEditing(null);
             toast.success(editing === "new" ? "Товар создан" : "Товар обновлён");
-            void loadProducts(search);
+            void load();
           }}
         />
       )}
@@ -212,392 +428,17 @@ export function CatalogPage({ user }: { user: Me }) {
         <CategoriesManager
           categories={categories}
           onClose={() => setMeta(null)}
-          onChanged={() => void loadProducts(search)}
+          onChanged={() => void load()}
         />
       )}
       {meta === "brands" && (
         <BrandsManager
           brands={brands}
           onClose={() => setMeta(null)}
-          onChanged={() => void loadProducts(search)}
+          onChanged={() => void load()}
         />
       )}
     </>
-  );
-}
-
-function ProductForm({
-  product,
-  categories,
-  brands,
-  onClose,
-  onSaved,
-}: {
-  product: Product | null;
-  categories: Category[];
-  brands: Brand[];
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const [article, setArticle] = useState(product?.article ?? "");
-  const [productName, setProductName] = useState(product?.name ?? "");
-  const [model, setModel] = useState(product?.model ?? "");
-  const [images, setImages] = useState<ProductImage[]>(product?.images ?? []);
-  const [uploading, setUploading] = useState(false);
-  const [categoryId, setCategoryId] = useState(product?.category_id ?? categories[0]?.id ?? "");
-  const [brandId, setBrandId] = useState(product?.brand_id ?? "");
-  const [purchasePrice, setPurchasePrice] = useState(product?.purchase_price ?? "0.00");
-  const [retailPrice, setRetailPrice] = useState(product?.retail_price ?? "0.00");
-  const [barcodes, setBarcodes] = useState(product?.barcodes.join("\n") ?? "");
-  const fields = categories.find((category) => category.id === categoryId)?.attribute_fields ?? [];
-  const [attributeValues, setAttributeValues] = useState<Record<string, string | boolean>>(() =>
-    initialAttributeValues(fields, product?.attributes ?? {}),
-  );
-  const [extraAttributes, setExtraAttributes] = useState<Record<string, unknown>>(() =>
-    extraAttributesOf(fields, product?.attributes ?? {}),
-  );
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function uploadImage(file: File) {
-    if (!product) return;
-    setUploading(true);
-    setError(null);
-    try {
-      const form = new FormData();
-      form.append("file", file, file.name);
-      const image = await api<ProductImage>(`/products/${product.id}/images`, {
-        method: "POST",
-        body: form,
-      });
-      setImages((current) =>
-        [...current, image].sort((left, right) => left.position - right.position),
-      );
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setUploading(false);
-    }
-  }
-
-  async function removeImage(imageId: string) {
-    if (!product) return;
-    setError(null);
-    try {
-      await api<void>(`/products/${product.id}/images/${imageId}`, { method: "DELETE" });
-      setImages((current) => current.filter((image) => image.id !== imageId));
-    } catch (err) {
-      setError(errorText(err));
-    }
-  }
-
-  function changeCategory(nextCategoryId: string) {
-    setCategoryId(nextCategoryId);
-    const nextFields = categories.find((category) => category.id === nextCategoryId)?.attribute_fields ?? [];
-    setAttributeValues((current) => {
-      const next = initialAttributeValues(nextFields, {});
-      for (const field of nextFields) {
-        const previous = current[field.key];
-        if (previous === undefined) continue;
-        if (field.type === "boolean" && typeof previous === "boolean") next[field.key] = previous;
-        if (field.type !== "boolean" && typeof previous === "string") next[field.key] = previous;
-      }
-      return next;
-    });
-    setExtraAttributes({});
-  }
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setError(null);
-    if (!categoryId) {
-      setError("Сначала создайте категорию");
-      return;
-    }
-    const parsedAttributes = collectAttributes(fields, attributeValues, extraAttributes);
-    if (typeof parsedAttributes === "string") {
-      setError(parsedAttributes);
-      return;
-    }
-    setBusy(true);
-    try {
-      if (product) {
-        await api<Product>(`/products/${product.id}`, {
-          method: "PATCH",
-          body: {
-            article,
-            name: productName,
-            category_id: categoryId,
-            brand_id: brandId || null,
-            model,
-            attributes: parsedAttributes,
-            purchase_price: purchasePrice,
-            retail_price: retailPrice,
-            row_version: product.row_version,
-          },
-        });
-      } else {
-        await api<Product>("/products", {
-          body: {
-            article,
-            name: productName,
-            category_id: categoryId,
-            brand_id: brandId || null,
-            model,
-            attributes: parsedAttributes,
-            purchase_price: purchasePrice,
-            retail_price: retailPrice,
-            barcodes: barcodes
-              .split(/[\s,;]+/)
-              .map((value) => value.trim())
-              .filter(Boolean),
-          },
-        });
-      }
-      onSaved();
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Modal title={product ? "Изменить товар" : "Новый товар"} onClose={onClose} wide>
-      <form onSubmit={submit}>
-        <ErrorBanner message={error} />
-        {categories.length === 0 && (
-          <div className="banner banner-error">
-            Нет ни одной категории. Закройте форму и создайте категорию в разделе «Категории».
-          </div>
-        )}
-        <div className="form-grid">
-          <label className="field">
-            <span>Артикул</span>
-            <input
-              className="input mono"
-              value={article}
-              onChange={(event) => setArticle(event.target.value)}
-              required
-              autoFocus
-            />
-          </label>
-          <label className="field">
-            <span>Название</span>
-            <input
-              className="input"
-              value={productName}
-              onChange={(event) => setProductName(event.target.value)}
-              required
-            />
-          </label>
-          <label className="field">
-            <span>Модель</span>
-            <input
-              className="input"
-              value={model}
-              onChange={(event) => setModel(event.target.value)}
-              required
-            />
-          </label>
-          <label className="field">
-            <span>Категория</span>
-            <select
-              className="select"
-              value={categoryId}
-              onChange={(event) => changeCategory(event.target.value)}
-              required
-            >
-              <option value="">Выберите категорию</option>
-              {categories.map((category) => (
-                <option key={category.id} value={category.id}>
-                  {category.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>Бренд</span>
-            <select
-              className="select"
-              value={brandId}
-              onChange={(event) => setBrandId(event.target.value)}
-            >
-              <option value="">Без бренда</option>
-              {brands.map((brand) => (
-                <option key={brand.id} value={brand.id}>
-                  {brand.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>Закупочная цена, ₽</span>
-            <input
-              className="input mono"
-              inputMode="decimal"
-              value={purchasePrice}
-              onChange={(event) => setPurchasePrice(event.target.value)}
-              required
-            />
-          </label>
-          <label className="field">
-            <span>Розничная цена, ₽</span>
-            <input
-              className="input mono"
-              inputMode="decimal"
-              value={retailPrice}
-              onChange={(event) => setRetailPrice(event.target.value)}
-              required
-            />
-          </label>
-          {fields.length === 0 ? (
-            <div className="field span-2">
-              <span>Характеристики категории</span>
-              <div className="muted">У этой категории нет дополнительных полей.</div>
-            </div>
-          ) : (
-            fields.map((field) => {
-              const value = attributeValues[field.key] ?? (field.type === "boolean" ? false : "");
-              if (field.type === "boolean") {
-                return (
-                  <div className="field span-2" key={field.key}>
-                    <label className="switch-line">
-                      <input
-                        type="checkbox"
-                        checked={value === true}
-                        onChange={(event) =>
-                          setAttributeValues((current) => ({
-                            ...current,
-                            [field.key]: event.target.checked,
-                          }))
-                        }
-                      />
-                      <span>
-                        {field.label}
-                        {field.required ? " *" : ""}
-                      </span>
-                    </label>
-                  </div>
-                );
-              }
-              return (
-                <label className="field span-2" key={field.key}>
-                  <span>
-                    {field.label}
-                    {field.required ? " *" : ""}
-                  </span>
-                  {field.type === "textarea" ? (
-                    <textarea
-                      className="textarea"
-                      value={String(value)}
-                      onChange={(event) =>
-                        setAttributeValues((current) => ({
-                          ...current,
-                          [field.key]: event.target.value,
-                        }))
-                      }
-                    />
-                  ) : field.type === "choice" ? (
-                    <select
-                      className="select"
-                      value={String(value)}
-                      onChange={(event) =>
-                        setAttributeValues((current) => ({
-                          ...current,
-                          [field.key]: event.target.value,
-                        }))
-                      }
-                    >
-                      <option value="">Не выбрано</option>
-                      {field.options.map((option) => (
-                        <option key={option} value={option}>
-                          {option}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      className={field.type === "text" ? "input" : "input mono"}
-                      type={field.type === "integer" || field.type === "number" ? "number" : "text"}
-                      step={field.type === "integer" ? "1" : field.type === "number" ? "any" : undefined}
-                      value={String(value)}
-                      onChange={(event) =>
-                        setAttributeValues((current) => ({
-                          ...current,
-                          [field.key]: event.target.value,
-                        }))
-                      }
-                    />
-                  )}
-                </label>
-              );
-            })
-          )}
-          <label className="field span-2">
-            <span>Штрихкоды {product ? "(не редактируются при изменении)" : "(по одному в строке)"}</span>
-            <textarea
-              className="textarea"
-              value={barcodes}
-              onChange={(event) => setBarcodes(event.target.value)}
-              readOnly={Boolean(product)}
-              spellCheck={false}
-              placeholder={"4600000000017\n4600000000024"}
-            />
-          </label>
-        </div>
-        {product && (
-          <div className="image-editor">
-            <div className="image-editor-head">
-              <div>
-                <strong>Фотографии товара</strong>
-                <div className="cell-sub">До 10 изображений · JPEG, PNG или WebP · до 10 МБ</div>
-              </div>
-              <label className="button button-secondary button-small" style={{ cursor: "pointer" }}>
-                {uploading ? "Загружаем…" : "Добавить фото"}
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  style={{ display: "none" }}
-                  disabled={uploading || images.length >= 10}
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    event.target.value = "";
-                    if (file) void uploadImage(file);
-                  }}
-                />
-              </label>
-            </div>
-            <div className="image-grid">
-              {images.map((image) => (
-                <div className="image-tile" key={image.id}>
-                  <AuthImage className="image-tile-img" imageId={image.id} />
-                  <div className="image-tile-foot">
-                    <span>#{image.position}</span>
-                    <button
-                      type="button"
-                      className="button button-ghost button-small"
-                      onClick={() => void removeImage(image.id)}
-                    >
-                      Удалить
-                    </button>
-                  </div>
-                </div>
-              ))}
-              {images.length === 0 && <div className="muted">Фотографий пока нет.</div>}
-            </div>
-          </div>
-        )}
-        <div className="form-actions">
-          <button className="button button-secondary" type="button" onClick={onClose}>
-            Отмена
-          </button>
-          <button className="button button-primary" type="submit" disabled={busy || categories.length === 0}>
-            {busy ? "Сохраняем…" : product ? "Сохранить" : "Создать товар"}
-          </button>
-        </div>
-      </form>
-    </Modal>
   );
 }
 
@@ -1000,60 +841,6 @@ function BrandsManager({
       </form>
     </Modal>
   );
-}
-
-function initialAttributeValues(
-  fields: AttributeField[],
-  attributes: Record<string, unknown>,
-): Record<string, string | boolean> {
-  const values: Record<string, string | boolean> = {};
-  for (const field of fields) {
-    const raw = attributes[field.key];
-    if (field.type === "boolean") {
-      values[field.key] = raw === true;
-    } else {
-      values[field.key] = raw === undefined || raw === null ? "" : String(raw);
-    }
-  }
-  return values;
-}
-
-function extraAttributesOf(
-  fields: AttributeField[],
-  attributes: Record<string, unknown>,
-): Record<string, unknown> {
-  const keys = new Set(fields.map((field) => field.key));
-  return Object.fromEntries(Object.entries(attributes).filter(([key]) => !keys.has(key)));
-}
-
-function collectAttributes(
-  fields: AttributeField[],
-  values: Record<string, string | boolean>,
-  extra: Record<string, unknown>,
-): Record<string, unknown> | string {
-  const result: Record<string, unknown> = { ...extra };
-  for (const field of fields) {
-    const raw = values[field.key];
-    if (field.type === "boolean") {
-      result[field.key] = raw === true;
-      continue;
-    }
-    const text = String(raw ?? "").trim();
-    if (!text) {
-      if (field.required) return `Заполните поле «${field.label}»`;
-      continue;
-    }
-    if (field.type === "integer" || field.type === "number") {
-      const number = Number(text.replace(",", "."));
-      if (!Number.isFinite(number) || (field.type === "integer" && !Number.isInteger(number))) {
-        return `Поле «${field.label}» должно быть ${field.type === "integer" ? "целым числом" : "числом"}`;
-      }
-      result[field.key] = number;
-    } else {
-      result[field.key] = text;
-    }
-  }
-  return result;
 }
 
 const FIELD_TYPE_LABELS: Record<string, string> = {

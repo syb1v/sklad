@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ColumnDef, StockFeatures } from "@tanstack/react-table";
 import {
   api,
@@ -8,47 +8,71 @@ import {
   type Me,
   type Page,
   type Product,
+  type SearchProductResult,
   type TransferView,
   type Warehouse,
 } from "../api";
+import { BarcodeScanBar } from "../BarcodeScanBar";
+import { normalizeBarcode } from "../barcode";
+import { resolveBarcodeProduct } from "../barcodeLookup";
 import { DataTable, ErrorBanner, Icon } from "../components";
+import { ProductPicker } from "../ProductPicker";
+import { fetchProductAvailability } from "../productAvailability";
 import { toast } from "../toast";
 
 interface TransferLineDraft {
   key: number;
-  productId: string;
+  product: Product | null;
   qty: string;
+  availableQty: number | null;
 }
 
 let transferLineKey = 1;
 function emptyLine(): TransferLineDraft {
-  return { key: transferLineKey++, productId: "", qty: "1" };
+  return { key: transferLineKey++, product: null, qty: "1", availableQty: null };
+}
+
+function parseQty(value: string): number {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
 }
 
 export function TransfersPage({ user }: { user: Me }) {
   const canCreate = user.role !== "cashier";
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [products, setProducts] = useState<Product[]>([]);
   const [transfers, setTransfers] = useState<TransferView[]>([]);
   const [fromWarehouseId, setFromWarehouseId] = useState("");
   const [toWarehouseId, setToWarehouseId] = useState("");
   const [comment, setComment] = useState("");
-  const [lines, setLines] = useState<TransferLineDraft[]>([emptyLine()]);
+  const [lines, setLinesState] = useState<TransferLineDraft[]>([emptyLine()]);
+  const linesRef = useRef<TransferLineDraft[]>([]);
   const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey());
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(new Set<string>());
+
+  const setLines = useCallback(
+    (
+      next:
+        | TransferLineDraft[]
+        | ((current: TransferLineDraft[]) => TransferLineDraft[]),
+    ) => {
+      const resolved = typeof next === "function" ? next(linesRef.current) : next;
+      linesRef.current = resolved;
+      setLinesState(resolved);
+    },
+    [],
+  );
 
   const load = useCallback(async () => {
     setError(null);
     try {
-      const [warehouseList, productPage, transferPage] = await Promise.all([
+      const [warehouseList, transferPage] = await Promise.all([
         api<Warehouse[]>("/warehouses"),
-        api<Page<Product>>("/products?limit=200"),
         api<Page<TransferView>>("/transfers?limit=100"),
       ]);
       const active = warehouseList.filter((warehouse) => warehouse.is_active);
       setWarehouses(active);
-      setProducts(productPage.items);
       setTransfers(transferPage.items);
       setFromWarehouseId((current) => current || active[0]?.id || "");
       setToWarehouseId((current) => current || active[1]?.id || "");
@@ -71,6 +95,127 @@ export function TransfersPage({ user }: { user: Me }) {
     );
   }
 
+  function addOrIncrement(product: Product, availableQty: number) {
+    if (availableQty <= 0) {
+      toast.error(`${product.article} · ${product.name}: нет в наличии на складе-источнике`);
+      return;
+    }
+    const current = linesRef.current;
+    const existing = current.find((line) => line.product?.id === product.id);
+    if (existing) {
+      const currentQty = Number.parseInt(existing.qty, 10) || 0;
+      if (currentQty >= availableQty) {
+        toast.error(`${product.article} · ${product.name}: доступно только ${availableQty} шт.`);
+        return;
+      }
+      setLines(
+        current.map((line) =>
+          line.key === existing.key
+            ? {
+                ...line,
+                qty: String(Math.min(currentQty + 1, availableQty)),
+                availableQty,
+              }
+            : line,
+        ),
+      );
+      toast.info(`${product.article} · ${product.name} — количество увеличено`);
+      return;
+    }
+    const empty = current.find((line) => !line.product);
+    if (empty) {
+      setLines(
+        current.map((line) =>
+          line.key === empty.key
+            ? { ...line, product, qty: "1", availableQty }
+            : line,
+        ),
+      );
+    } else {
+      setLines([
+        ...current,
+        { key: transferLineKey++, product, qty: "1", availableQty },
+      ]);
+    }
+    toast.success(`${product.article} · ${product.name} — добавлен`);
+  }
+
+  function selectLineProduct(lineKey: number, product: SearchProductResult) {
+    const availableQty = product.available_qty ?? 0;
+    if (availableQty <= 0) {
+      toast.error(`${product.article} · ${product.name}: нет в наличии на складе-источнике`);
+      return;
+    }
+    const duplicate = linesRef.current.find(
+      (line) => line.key !== lineKey && line.product?.id === product.id,
+    );
+    if (duplicate) {
+      toast.error("Этот товар уже есть в перемещении");
+      return;
+    }
+    setLines((current) =>
+      current.map((line) =>
+        line.key === lineKey ? { ...line, product, qty: "1", availableQty } : line,
+      ),
+    );
+  }
+
+  async function handleScan(code: string) {
+    const clean = normalizeBarcode(code);
+    if (!clean || inFlight.current.has(clean)) return;
+    if (!fromWarehouseId) {
+      toast.error("Сначала выберите склад-источник");
+      return;
+    }
+    inFlight.current.add(clean);
+    try {
+      const product = await resolveBarcodeProduct(clean, fromWarehouseId);
+      if (!product) {
+        toast.error(`Товар со штрихкодом ${clean} не найден`);
+        return;
+      }
+      addOrIncrement(product, product.available_qty ?? 0);
+    } catch (err) {
+      toast.error(`Штрихкод ${clean}: ${errorText(err)}`);
+    } finally {
+      inFlight.current.delete(clean);
+    }
+  }
+
+  async function changeFromWarehouse(nextWarehouseId: string) {
+    setFromWarehouseId(nextWarehouseId);
+    if (!nextWarehouseId || linesRef.current.every((line) => !line.product)) return;
+    const current = linesRef.current;
+    const entries = await Promise.all(
+      current.map(async (line) => {
+        if (!line.product) return null;
+        const available = await fetchProductAvailability(line.product.id, nextWarehouseId);
+        return [line.product.id, available] as const;
+      }),
+    );
+    const availability = new Map(
+      entries.filter(
+        (entry): entry is readonly [string, number | null] => entry !== null,
+      ),
+    );
+    let removed = 0;
+    setLines((existing) =>
+      existing
+        .map((line) => {
+          if (!line.product) return line;
+          const available = availability.get(line.product.id);
+          if (available == null) return line;
+          const qty = Math.min(parseQty(line.qty), available);
+          if (available <= 0 || qty <= 0) removed += 1;
+          return { ...line, qty: String(Math.max(qty, 1)), availableQty: available };
+        })
+        .filter((line) => !line.product || (line.availableQty ?? 0) > 0),
+    );
+    if (removed > 0) {
+      toast.warning("Часть товаров недоступна на выбранном складе и убрана из перемещения");
+    }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(null);
@@ -82,18 +227,27 @@ export function TransfersPage({ user }: { user: Me }) {
       setError("Склад-получатель должен отличаться от склада-источника");
       return;
     }
-    const prepared = lines
-      .filter((line) => line.productId)
-      .map((line) => ({
-        product_id: line.productId,
-        qty: Number.parseInt(line.qty, 10),
-      }));
+    const selected = lines.filter((line) => line.product);
+    const prepared = selected.map((line) => ({
+      product_id: line.product!.id,
+      qty: Number.parseInt(line.qty, 10),
+    }));
     if (prepared.length === 0) {
       setError("Добавьте хотя бы один товар");
       return;
     }
     if (prepared.some((line) => !Number.isInteger(line.qty) || line.qty <= 0)) {
       setError("Количество должно быть целым положительным числом");
+      return;
+    }
+    if (
+      selected.some(
+        (line) =>
+          line.availableQty != null &&
+          Number.parseInt(line.qty, 10) > line.availableQty,
+      )
+    ) {
+      setError("Количество больше доступного остатка");
       return;
     }
     setBusy(true);
@@ -185,13 +339,13 @@ export function TransfersPage({ user }: { user: Me }) {
               </div>
             )}
             <form onSubmit={submit}>
-              <div className="form-grid" style={{ maxWidth: 760, marginBottom: 16 }}>
+              <div className="form-grid" style={{ maxWidth: 820, marginBottom: 16 }}>
                 <label className="field">
                   <span>Откуда</span>
                   <select
                     className="select"
                     value={fromWarehouseId}
-                    onChange={(event) => setFromWarehouseId(event.target.value)}
+                    onChange={(event) => void changeFromWarehouse(event.target.value)}
                     required
                   >
                     <option value="">Выберите склад</option>
@@ -218,6 +372,13 @@ export function TransfersPage({ user }: { user: Me }) {
                     ))}
                   </select>
                 </label>
+                <div className="field span-2">
+                  <span>Сканер штрихкода</span>
+                  <BarcodeScanBar
+                    onDetected={(code) => void handleScan(code)}
+                    disabled={busy || !fromWarehouseId}
+                  />
+                </div>
                 <label className="field span-2">
                   <span>Комментарий</span>
                   <input
@@ -232,23 +393,15 @@ export function TransfersPage({ user }: { user: Me }) {
               <div className="line-editor">
                 {lines.map((line, index) => (
                   <div className="line-row qty-only" key={line.key}>
-                    <label className="field">
+                    <div className="field">
                       <span>Товар {index + 1}</span>
-                      <select
-                        className="select"
-                        value={line.productId}
-                        onChange={(event) =>
-                          updateLine(line.key, { productId: event.target.value })
-                        }
-                      >
-                        <option value="">Выберите товар</option>
-                        {products.map((product) => (
-                          <option key={product.id} value={product.id}>
-                            {product.article} · {product.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                      <ProductPicker
+                        value={line.product}
+                        warehouseId={fromWarehouseId}
+                        disableOutOfStock
+                        onSelect={(product) => selectLineProduct(line.key, product)}
+                      />
+                    </div>
                     <label className="field">
                       <span>Кол-во</span>
                       <input
@@ -258,6 +411,9 @@ export function TransfersPage({ user }: { user: Me }) {
                         onChange={(event) => updateLine(line.key, { qty: event.target.value })}
                         required
                       />
+                      {line.product && line.availableQty != null && (
+                        <small>Доступно: {line.availableQty}</small>
+                      )}
                     </label>
                     <button
                       className="button button-ghost button-small"
@@ -285,7 +441,7 @@ export function TransfersPage({ user }: { user: Me }) {
                 <button
                   className="button button-primary"
                   type="submit"
-                  disabled={busy || warehouses.length < 2}
+                  disabled={busy || warehouses.length < 2 || !lines.some((line) => line.product)}
                 >
                   {busy ? "Перемещаем…" : "Переместить"}
                 </button>

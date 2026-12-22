@@ -407,6 +407,20 @@ export async function fetchImageBlob(imageId: string): Promise<Blob> {
   return response.blob();
 }
 
+export async function fetchAllPages<T>(path: string, pageSize = 200): Promise<T[]> {
+  const items: T[] = [];
+  let cursor: string | null = null;
+  do {
+    const separator = path.includes("?") ? "&" : "?";
+    const params = new URLSearchParams({ limit: String(pageSize) });
+    if (cursor) params.set("cursor", cursor);
+    const page = await api<Page<T>>(`${path}${separator}${params}`);
+    items.push(...page.items);
+    cursor = page.next_cursor;
+  } while (cursor);
+  return items;
+}
+
 export function errorText(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.fields.length > 0) {

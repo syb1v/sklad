@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   ApiError,
   api,
+  fetchAllPages,
   isDesktopRuntime,
   newIdempotencyKey,
   type Order,
@@ -101,20 +102,6 @@ async function getKv<T>(key: string): Promise<T | undefined> {
   const db = await openDb();
   const tx = db.transaction("kv", "readonly");
   return requestResult(tx.objectStore("kv").get(key)) as Promise<T | undefined>;
-}
-
-async function fetchAllPages<T>(path: string): Promise<T[]> {
-  const items: T[] = [];
-  let cursor: string | null = null;
-  do {
-    const separator = path.includes("?") ? "&" : "?";
-    const params = new URLSearchParams({ limit: "200" });
-    if (cursor) params.set("cursor", cursor);
-    const page = await api<Page<T>>(`${path}${separator}${params}`);
-    items.push(...page.items);
-    cursor = page.next_cursor;
-  } while (cursor);
-  return items;
 }
 
 export async function cacheOfflineSnapshot(): Promise<OfflineSnapshot | null> {
