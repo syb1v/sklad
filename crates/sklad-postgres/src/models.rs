@@ -13,11 +13,24 @@ pub struct UserView {
     pub row_version: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AttributeField {
+    pub key: String,
+    pub label: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub options: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CategoryView {
     pub id: Uuid,
     pub name: String,
     pub attribute_schema: serde_json::Value,
+    pub attribute_fields: Vec<AttributeField>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub row_version: i64,

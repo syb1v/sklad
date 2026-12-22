@@ -4,6 +4,7 @@ import {
   api,
   errorText,
   formatMoney,
+  type AttributeField,
   type Brand,
   type Category,
   type Me,
@@ -212,18 +213,14 @@ export function CatalogPage({ user }: { user: Me }) {
       )}
 
       {meta === "categories" && (
-        <MetaModal
-          type="categories"
+        <CategoriesManager
           categories={categories}
-          brands={brands}
           onClose={() => setMeta(null)}
           onChanged={() => void loadProducts(search)}
         />
       )}
       {meta === "brands" && (
-        <MetaModal
-          type="brands"
-          categories={categories}
+        <BrandsManager
           brands={brands}
           onClose={() => setMeta(null)}
           onChanged={() => void loadProducts(search)}
@@ -256,8 +253,12 @@ function ProductForm({
   const [purchasePrice, setPurchasePrice] = useState(product?.purchase_price ?? "0.00");
   const [retailPrice, setRetailPrice] = useState(product?.retail_price ?? "0.00");
   const [barcodes, setBarcodes] = useState(product?.barcodes.join("\n") ?? "");
-  const [attributes, setAttributes] = useState(
-    JSON.stringify(product?.attributes ?? {}, null, 2),
+  const fields = categories.find((category) => category.id === categoryId)?.attribute_fields ?? [];
+  const [attributeValues, setAttributeValues] = useState<Record<string, string | boolean>>(() =>
+    initialAttributeValues(fields, product?.attributes ?? {}),
+  );
+  const [extraAttributes, setExtraAttributes] = useState<Record<string, unknown>>(() =>
+    extraAttributesOf(fields, product?.attributes ?? {}),
   );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -294,22 +295,32 @@ function ProductForm({
     }
   }
 
+  function changeCategory(nextCategoryId: string) {
+    setCategoryId(nextCategoryId);
+    const nextFields = categories.find((category) => category.id === nextCategoryId)?.attribute_fields ?? [];
+    setAttributeValues((current) => {
+      const next = initialAttributeValues(nextFields, {});
+      for (const field of nextFields) {
+        const previous = current[field.key];
+        if (previous === undefined) continue;
+        if (field.type === "boolean" && typeof previous === "boolean") next[field.key] = previous;
+        if (field.type !== "boolean" && typeof previous === "string") next[field.key] = previous;
+      }
+      return next;
+    });
+    setExtraAttributes({});
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(null);
-    let parsedAttributes: Record<string, unknown>;
-    try {
-      const parsed: unknown = JSON.parse(attributes || "{}");
-      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("ожидается JSON-объект");
-      }
-      parsedAttributes = parsed as Record<string, unknown>;
-    } catch (err) {
-      setError(`Атрибуты: ${err instanceof Error ? err.message : "некорректный JSON"}`);
-      return;
-    }
     if (!categoryId) {
       setError("Сначала создайте категорию");
+      return;
+    }
+    const parsedAttributes = collectAttributes(fields, attributeValues, extraAttributes);
+    if (typeof parsedAttributes === "string") {
+      setError(parsedAttributes);
       return;
     }
     setBusy(true);
@@ -398,7 +409,7 @@ function ProductForm({
             <select
               className="select"
               value={categoryId}
-              onChange={(event) => setCategoryId(event.target.value)}
+              onChange={(event) => changeCategory(event.target.value)}
               required
             >
               <option value="">Выберите категорию</option>
@@ -444,15 +455,89 @@ function ProductForm({
               required
             />
           </label>
-          <label className="field span-2">
-            <span>Атрибуты категории (JSON)</span>
-            <textarea
-              className="textarea"
-              value={attributes}
-              onChange={(event) => setAttributes(event.target.value)}
-              spellCheck={false}
-            />
-          </label>
+          {fields.length === 0 ? (
+            <div className="field span-2">
+              <span>Характеристики категории</span>
+              <div className="muted">У этой категории нет дополнительных полей.</div>
+            </div>
+          ) : (
+            fields.map((field) => {
+              const value = attributeValues[field.key] ?? (field.type === "boolean" ? false : "");
+              if (field.type === "boolean") {
+                return (
+                  <div className="field span-2" key={field.key}>
+                    <label className="switch-line">
+                      <input
+                        type="checkbox"
+                        checked={value === true}
+                        onChange={(event) =>
+                          setAttributeValues((current) => ({
+                            ...current,
+                            [field.key]: event.target.checked,
+                          }))
+                        }
+                      />
+                      <span>
+                        {field.label}
+                        {field.required ? " *" : ""}
+                      </span>
+                    </label>
+                  </div>
+                );
+              }
+              return (
+                <label className="field span-2" key={field.key}>
+                  <span>
+                    {field.label}
+                    {field.required ? " *" : ""}
+                  </span>
+                  {field.type === "textarea" ? (
+                    <textarea
+                      className="textarea"
+                      value={String(value)}
+                      onChange={(event) =>
+                        setAttributeValues((current) => ({
+                          ...current,
+                          [field.key]: event.target.value,
+                        }))
+                      }
+                    />
+                  ) : field.type === "choice" ? (
+                    <select
+                      className="select"
+                      value={String(value)}
+                      onChange={(event) =>
+                        setAttributeValues((current) => ({
+                          ...current,
+                          [field.key]: event.target.value,
+                        }))
+                      }
+                    >
+                      <option value="">Не выбрано</option>
+                      {field.options.map((option) => (
+                        <option key={option} value={option}>
+                          {option}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      className={field.type === "text" ? "input" : "input mono"}
+                      type={field.type === "integer" || field.type === "number" ? "number" : "text"}
+                      step={field.type === "integer" ? "1" : field.type === "number" ? "any" : undefined}
+                      value={String(value)}
+                      onChange={(event) =>
+                        setAttributeValues((current) => ({
+                          ...current,
+                          [field.key]: event.target.value,
+                        }))
+                      }
+                    />
+                  )}
+                </label>
+              );
+            })
+          )}
           <label className="field span-2">
             <span>Штрихкоды {product ? "(изменение через карточку API)" : "(по одному в строке)"}</span>
             <textarea
@@ -520,45 +605,324 @@ function ProductForm({
   );
 }
 
-function MetaModal({
-  type,
+function CategoriesManager({
   categories,
-  brands,
   onClose,
   onChanged,
 }: {
-  type: "categories" | "brands";
   categories: Category[];
-  brands: Brand[];
   onClose: () => void;
   onChanged: () => void;
 }) {
-  const isCategories = type === "categories";
-  const [name, setName] = useState("");
-  const [schema, setSchema] = useState("{}");
+  const [editing, setEditing] = useState<Category | "new" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  async function remove(category: Category) {
+    if (!window.confirm(`Удалить категорию «${category.name}»?`)) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await api<void>(`/categories/${category.id}`, { method: "DELETE" });
+      onChanged();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (editing) {
+    return (
+      <CategoryForm
+        category={editing === "new" ? null : editing}
+        onClose={() => setEditing(null)}
+        onSaved={() => {
+          setEditing(null);
+          onChanged();
+        }}
+      />
+    );
+  }
+
+  return (
+    <Modal title="Категории" onClose={onClose} wide>
+      <ErrorBanner message={error} />
+      <div className="manager-head">
+        <div>
+          <strong>Категории товаров</strong>
+          <div className="cell-sub">Характеристики задаются обычными полями: название, тип, обязательность.</div>
+        </div>
+        <button className="button button-primary button-small" type="button" onClick={() => setEditing("new")}>
+          Добавить категорию
+        </button>
+      </div>
+      <div className="manager-list">
+        {categories.map((category) => (
+          <div className="manager-item" key={category.id}>
+            <div>
+              <strong>{category.name}</strong>
+              <div className="tag-list" style={{ marginTop: 6 }}>
+                {category.attribute_fields.length === 0 ? (
+                  <span className="muted">Без дополнительных характеристик</span>
+                ) : (
+                  category.attribute_fields.map((field) => (
+                    <span className="badge badge-neutral" key={field.key}>
+                      {fieldSummary(field)}
+                    </span>
+                  ))
+                )}
+              </div>
+            </div>
+            <div className="manager-actions">
+              <button
+                className="button button-secondary button-small"
+                type="button"
+                onClick={() => setEditing(category)}
+              >
+                Изменить
+              </button>
+              <button
+                className="button button-ghost button-small"
+                type="button"
+                disabled={busy}
+                onClick={() => void remove(category)}
+              >
+                Удалить
+              </button>
+            </div>
+          </div>
+        ))}
+        {categories.length === 0 && <div className="muted">Категорий пока нет.</div>}
+      </div>
+    </Modal>
+  );
+}
+
+interface FieldDraft {
+  key: string;
+  label: string;
+  type: AttributeField["type"];
+  required: boolean;
+  optionsText: string;
+}
+
+function CategoryForm({
+  category,
+  onClose,
+  onSaved,
+}: {
+  category: Category | null;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [name, setName] = useState(category?.name ?? "");
+  const [fields, setFields] = useState<FieldDraft[]>(
+    (category?.attribute_fields ?? []).map((field) => ({
+      key: field.key,
+      label: field.label,
+      type: field.type,
+      required: field.required,
+      optionsText: field.options.join(", "),
+    })),
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  function updateField(index: number, patch: Partial<FieldDraft>) {
+    setFields((current) => current.map((field, i) => (i === index ? { ...field, ...patch } : field)));
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(null);
+    const used = new Set(fields.filter((field) => field.key).map((field) => field.key));
+    const prepared = fields
+      .filter((field) => field.label.trim())
+      .map((field) => ({
+        key: field.key || attributeKey(field.label, used),
+        label: field.label.trim(),
+        type: field.type,
+        required: field.required,
+        options:
+          field.type === "choice"
+            ? field.optionsText.split(/[,;\n]+/).map((option) => option.trim()).filter(Boolean)
+            : [],
+      }));
+    if (prepared.some((field) => field.type === "choice" && field.options.length === 0)) {
+      setError("Для поля с выбором добавьте хотя бы один вариант");
+      return;
+    }
     setBusy(true);
     try {
-      if (isCategories) {
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(schema || "{}");
-        } catch {
-          throw new Error("Схема атрибутов должна быть корректным JSON");
-        }
-        await api<Category>("/categories", {
-          body: { name, attribute_schema: parsed },
-        });
+      const body = { name, attribute_fields: prepared };
+      if (category) {
+        await api<Category>(`/categories/${category.id}`, { method: "PATCH", body });
       } else {
-        await api<Brand>("/brands", { body: { name } });
+        await api<Category>("/categories", { body });
       }
+      onSaved();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={category ? "Изменить категорию" : "Новая категория"} onClose={onClose} wide>
+      <form onSubmit={submit} className="stack">
+        <ErrorBanner message={error} />
+        <label className="field">
+          <span>Название категории</span>
+          <input
+            className="input"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Например, Смартфоны"
+            required
+            autoFocus
+          />
+        </label>
+        <div className="field">
+          <span>Характеристики категории</span>
+          <div className="field-builder">
+            {fields.map((field, index) => (
+              <div className="field-builder-row" key={`${field.key}-${index}`}>
+                <label className="field">
+                  <span>Название поля</span>
+                  <input
+                    className="input"
+                    value={field.label}
+                    onChange={(event) => updateField(index, { label: event.target.value })}
+                    placeholder="Цвет"
+                    required
+                  />
+                </label>
+                <label className="field">
+                  <span>Тип</span>
+                  <select
+                    className="select"
+                    value={field.type}
+                    onChange={(event) =>
+                      updateField(index, { type: event.target.value as AttributeField["type"] })
+                    }
+                  >
+                    <option value="text">Текст</option>
+                    <option value="textarea">Многострочный текст</option>
+                    <option value="integer">Целое число</option>
+                    <option value="number">Число</option>
+                    <option value="boolean">Да / нет</option>
+                    <option value="choice">Выбор из списка</option>
+                  </select>
+                </label>
+                {field.type === "choice" && (
+                  <label className="field">
+                    <span>Варианты через запятую</span>
+                    <input
+                      className="input"
+                      value={field.optionsText}
+                      onChange={(event) => updateField(index, { optionsText: event.target.value })}
+                      placeholder="Новый, Б/У"
+                      required
+                    />
+                  </label>
+                )}
+                <label className="switch-line field-builder-check">
+                  <input
+                    type="checkbox"
+                    checked={field.required}
+                    onChange={(event) => updateField(index, { required: event.target.checked })}
+                  />
+                  <span>Обязательное</span>
+                </label>
+                <button
+                  className="button button-ghost button-small"
+                  type="button"
+                  onClick={() => setFields((current) => current.filter((_, i) => i !== index))}
+                >
+                  Удалить поле
+                </button>
+              </div>
+            ))}
+            <button
+              className="button button-secondary button-small"
+              type="button"
+              onClick={() =>
+                setFields((current) => [
+                  ...current,
+                  { key: "", label: "", type: "text", required: false, optionsText: "" },
+                ])
+              }
+            >
+              <Icon name="plus" />
+              Добавить характеристику
+            </button>
+          </div>
+        </div>
+        <div className="form-actions">
+          <button className="button button-secondary" type="button" onClick={onClose}>
+            Назад
+          </button>
+          <button className="button button-primary" type="submit" disabled={busy || !name.trim()}>
+            {busy ? "Сохраняем…" : "Сохранить категорию"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function BrandsManager({
+  brands,
+  onClose,
+  onChanged,
+}: {
+  brands: Brand[];
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function add(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      await api<Brand>("/brands", { body: { name } });
       setName("");
-      setSchema("{}");
+      onChanged();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveRename(brand: Brand) {
+    setError(null);
+    setBusy(true);
+    try {
+      await api<Brand>(`/brands/${brand.id}`, { method: "PATCH", body: { name: editingName } });
+      setEditingId(null);
+      onChanged();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(brand: Brand) {
+    if (!window.confirm(`Удалить бренд «${brand.name}»?`)) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await api<void>(`/brands/${brand.id}`, { method: "DELETE" });
       onChanged();
     } catch (err) {
       setError(errorText(err));
@@ -568,47 +932,165 @@ function MetaModal({
   }
 
   return (
-    <Modal title={isCategories ? "Категории" : "Бренды"} onClose={onClose}>
+    <Modal title="Бренды" onClose={onClose}>
       <ErrorBanner message={error} />
-      <div className="stack" style={{ marginBottom: 20 }}>
-        {(isCategories ? categories : brands).map((item) => (
-          <div key={item.id} className="panel" style={{ padding: "9px 11px" }}>
-            <strong>{item.name}</strong>
-            {isCategories && "attribute_schema" in item && (
-              <div className="cell-sub mono">{JSON.stringify(item.attribute_schema)}</div>
+      <div className="manager-head">
+        <div>
+          <strong>Список брендов</strong>
+          <div className="cell-sub">Бренд — производитель товара. Его можно переименовать или удалить, если он не используется.</div>
+        </div>
+      </div>
+      <div className="manager-list">
+        {brands.map((brand) => (
+          <div className="manager-item" key={brand.id}>
+            {editingId === brand.id ? (
+              <div className="manager-rename">
+                <input
+                  className="input"
+                  value={editingName}
+                  onChange={(event) => setEditingName(event.target.value)}
+                  autoFocus
+                />
+                <button className="button button-primary button-small" type="button" onClick={() => void saveRename(brand)} disabled={busy || !editingName.trim()}>
+                  Сохранить
+                </button>
+                <button className="button button-ghost button-small" type="button" onClick={() => setEditingId(null)}>
+                  Отмена
+                </button>
+              </div>
+            ) : (
+              <>
+                <strong>{brand.name}</strong>
+                <div className="manager-actions">
+                  <button
+                    className="button button-secondary button-small"
+                    type="button"
+                    onClick={() => {
+                      setEditingId(brand.id);
+                      setEditingName(brand.name);
+                    }}
+                  >
+                    Переименовать
+                  </button>
+                  <button className="button button-ghost button-small" type="button" disabled={busy} onClick={() => void remove(brand)}>
+                    Удалить
+                  </button>
+                </div>
+              </>
             )}
           </div>
         ))}
-        {(isCategories ? categories : brands).length === 0 && (
-          <div className="muted">Пока пусто.</div>
-        )}
+        {brands.length === 0 && <div className="muted">Брендов пока нет.</div>}
       </div>
-      <form onSubmit={submit} className="stack">
-        <label className="field">
-          <span>Название</span>
+      <form className="manager-add" onSubmit={add}>
+        <strong>Добавить бренд</strong>
+        <div className="manager-rename">
           <input
             className="input"
             value={name}
             onChange={(event) => setName(event.target.value)}
+            placeholder="Например, Samsung"
             required
-            autoFocus
           />
-        </label>
-        {isCategories && (
-          <label className="field">
-            <span>Схема атрибутов (JSON Schema, можно оставить {"{}"})</span>
-            <textarea
-              className="textarea"
-              value={schema}
-              onChange={(event) => setSchema(event.target.value)}
-              spellCheck={false}
-            />
-          </label>
-        )}
-        <button className="button button-primary" type="submit" disabled={busy}>
-          {busy ? "Сохраняем…" : isCategories ? "Добавить категорию" : "Добавить бренд"}
-        </button>
+          <button className="button button-primary" type="submit" disabled={busy || !name.trim()}>
+            Добавить
+          </button>
+        </div>
       </form>
     </Modal>
   );
+}
+
+function initialAttributeValues(
+  fields: AttributeField[],
+  attributes: Record<string, unknown>,
+): Record<string, string | boolean> {
+  const values: Record<string, string | boolean> = {};
+  for (const field of fields) {
+    const raw = attributes[field.key];
+    if (field.type === "boolean") {
+      values[field.key] = raw === true;
+    } else {
+      values[field.key] = raw === undefined || raw === null ? "" : String(raw);
+    }
+  }
+  return values;
+}
+
+function extraAttributesOf(
+  fields: AttributeField[],
+  attributes: Record<string, unknown>,
+): Record<string, unknown> {
+  const keys = new Set(fields.map((field) => field.key));
+  return Object.fromEntries(Object.entries(attributes).filter(([key]) => !keys.has(key)));
+}
+
+function collectAttributes(
+  fields: AttributeField[],
+  values: Record<string, string | boolean>,
+  extra: Record<string, unknown>,
+): Record<string, unknown> | string {
+  const result: Record<string, unknown> = { ...extra };
+  for (const field of fields) {
+    const raw = values[field.key];
+    if (field.type === "boolean") {
+      result[field.key] = raw === true;
+      continue;
+    }
+    const text = String(raw ?? "").trim();
+    if (!text) {
+      if (field.required) return `Заполните поле «${field.label}»`;
+      continue;
+    }
+    if (field.type === "integer" || field.type === "number") {
+      const number = Number(text.replace(",", "."));
+      if (!Number.isFinite(number) || (field.type === "integer" && !Number.isInteger(number))) {
+        return `Поле «${field.label}» должно быть ${field.type === "integer" ? "целым числом" : "числом"}`;
+      }
+      result[field.key] = number;
+    } else {
+      result[field.key] = text;
+    }
+  }
+  return result;
+}
+
+const FIELD_TYPE_LABELS: Record<string, string> = {
+  text: "текст",
+  textarea: "многострочный текст",
+  integer: "целое число",
+  number: "число",
+  boolean: "да/нет",
+  choice: "выбор",
+};
+
+function fieldSummary(field: AttributeField): string {
+  const type = FIELD_TYPE_LABELS[field.type] ?? field.type;
+  const options = field.type === "choice" ? `: ${field.options.join(" / ")}` : "";
+  return `${field.label} · ${type}${options}${field.required ? " · обязательно" : ""}`;
+}
+
+const TRANSLIT: Record<string, string> = {
+  а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i",
+  й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t",
+  у: "u", ф: "f", х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sch", ъ: "", ы: "y", ь: "",
+  э: "e", ю: "yu", я: "ya",
+};
+
+function attributeKey(label: string, used: Set<string>): string {
+  const base =
+    Array.from(label.trim().toLowerCase())
+      .map((char) => TRANSLIT[char] ?? char)
+      .join("")
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "") || "field";
+  const prefixed = /^[a-z]/.test(base) ? base : `f_${base}`;
+  let key = prefixed;
+  let index = 2;
+  while (used.has(key)) {
+    key = `${prefixed}_${index}`;
+    index += 1;
+  }
+  used.add(key);
+  return key;
 }

@@ -103,6 +103,22 @@ export class HidScanner {
   }
 
   feed(input: KeyInput): FeedResult {
+    if (input.code === "Backspace") {
+      if (!this.buffer) return { handled: false, events: [] };
+      this.buffer = this.buffer.slice(0, -1);
+      this.gaps = this.gaps.slice(0, Math.max(0, this.gaps.length - 1));
+      if (!this.buffer) {
+        this.reset();
+      } else {
+        this.lastTs = input.timestamp;
+      }
+      return { handled: true, events: [] };
+    }
+    if (input.code === "Escape") {
+      if (!this.buffer) return { handled: false, events: [] };
+      this.reset();
+      return { handled: true, events: [] };
+    }
     if (input.code === "Enter" || input.code === "NumpadEnter" || input.code === "Tab") {
       if (!this.buffer) return { handled: false, events: [] };
       const events = this.finish(input.timestamp, true);

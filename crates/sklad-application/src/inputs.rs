@@ -5,7 +5,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use sklad_postgres::models::{
-    ApiTokenView, DocumentView, OrderView, ProductView, TransferView, UserView,
+    ApiTokenView, AttributeField, DocumentView, OrderView, ProductView, TransferView, UserView,
 };
 
 #[derive(Debug, Clone)]
@@ -56,6 +56,8 @@ pub struct UpdateUserInput {
 #[derive(Debug, Deserialize)]
 pub struct CategoryInput {
     pub name: String,
+    #[serde(default)]
+    pub attribute_fields: Option<Vec<AttributeField>>,
     pub attribute_schema: Option<Value>,
 }
 

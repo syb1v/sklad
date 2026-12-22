@@ -5,7 +5,9 @@ use sqlx::PgConnection;
 use sqlx::types::Json as SqlxJson;
 use uuid::Uuid;
 
-use crate::models::{BrandView, CategoryView, ProductImageRecord, ProductImageView, ProductView};
+use crate::models::{
+    AttributeField, BrandView, CategoryView, ProductImageRecord, ProductImageView, ProductView,
+};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct ProductRow {
@@ -23,6 +25,29 @@ struct ProductRow {
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
     row_version: i64,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct CategoryRow {
+    id: Uuid,
+    name: String,
+    attribute_schema: SqlxJson<Value>,
+    attribute_fields: SqlxJson<Vec<AttributeField>>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    row_version: i64,
+}
+
+fn into_category_view(row: CategoryRow) -> CategoryView {
+    CategoryView {
+        id: row.id,
+        name: row.name,
+        attribute_schema: row.attribute_schema.0,
+        attribute_fields: row.attribute_fields.0,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        row_version: row.row_version,
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -77,25 +102,27 @@ fn into_view(row: ProductRow, barcodes: Vec<String>) -> ProductView {
 }
 
 pub async fn list_categories(conn: &mut PgConnection) -> Result<Vec<CategoryView>, sqlx::Error> {
-    sqlx::query_as::<_, CategoryView>(
-        "SELECT id, name, attribute_schema, created_at, updated_at, row_version
+    let rows = sqlx::query_as::<_, CategoryRow>(
+        "SELECT id, name, attribute_schema, attribute_fields, created_at, updated_at, row_version
          FROM categories ORDER BY lower(name)",
     )
     .fetch_all(conn)
-    .await
+    .await?;
+    Ok(rows.into_iter().map(into_category_view).collect())
 }
 
 pub async fn get_category(
     conn: &mut PgConnection,
     id: Uuid,
 ) -> Result<Option<CategoryView>, sqlx::Error> {
-    sqlx::query_as::<_, CategoryView>(
-        "SELECT id, name, attribute_schema, created_at, updated_at, row_version
+    let row = sqlx::query_as::<_, CategoryRow>(
+        "SELECT id, name, attribute_schema, attribute_fields, created_at, updated_at, row_version
          FROM categories WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(conn)
-    .await
+    .await?;
+    Ok(row.map(into_category_view))
 }
 
 pub async fn insert_category(
@@ -103,17 +130,20 @@ pub async fn insert_category(
     id: Uuid,
     name: &str,
     schema: &Value,
+    fields: &[AttributeField],
 ) -> Result<CategoryView, sqlx::Error> {
-    sqlx::query_as::<_, CategoryView>(
-        "INSERT INTO categories (id, name, attribute_schema)
-         VALUES ($1, $2, $3)
-         RETURNING id, name, attribute_schema, created_at, updated_at, row_version",
+    let row = sqlx::query_as::<_, CategoryRow>(
+        "INSERT INTO categories (id, name, attribute_schema, attribute_fields)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id, name, attribute_schema, attribute_fields, created_at, updated_at, row_version",
     )
     .bind(id)
     .bind(name)
     .bind(SqlxJson(schema.clone()))
+    .bind(SqlxJson(fields.to_vec()))
     .fetch_one(conn)
-    .await
+    .await?;
+    Ok(into_category_view(row))
 }
 
 pub async fn update_category(
@@ -121,18 +151,22 @@ pub async fn update_category(
     id: Uuid,
     name: &str,
     schema: &Value,
+    fields: &[AttributeField],
 ) -> Result<Option<CategoryView>, sqlx::Error> {
-    sqlx::query_as::<_, CategoryView>(
+    let row = sqlx::query_as::<_, CategoryRow>(
         "UPDATE categories
-         SET name = $2, attribute_schema = $3, updated_at = now(), row_version = row_version + 1
+         SET name = $2, attribute_schema = $3, attribute_fields = $4,
+             updated_at = now(), row_version = row_version + 1
          WHERE id = $1
-         RETURNING id, name, attribute_schema, created_at, updated_at, row_version",
+         RETURNING id, name, attribute_schema, attribute_fields, created_at, updated_at, row_version",
     )
     .bind(id)
     .bind(name)
     .bind(SqlxJson(schema.clone()))
+    .bind(SqlxJson(fields.to_vec()))
     .fetch_optional(conn)
-    .await
+    .await?;
+    Ok(row.map(into_category_view))
 }
 
 pub async fn delete_category(conn: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {

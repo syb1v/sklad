@@ -91,3 +91,28 @@ describe("HidScanner", () => {
     expect(result.events).toEqual([{ type: "ignored", code: "11111111111", reason: "too_long" }]);
   });
 });
+
+
+describe("HidScanner editing", () => {
+  it("deletes the last character with Backspace and keeps typing", () => {
+    const scanner = new HidScanner();
+    for (const [index, digit] of [..."1234"].entries()) {
+      scanner.feed({ code: `Digit${digit}`, shiftKey: false, timestamp: 100 + index * 20 });
+    }
+    expect(scanner.bufferText).toBe("1234");
+    const backspace = scanner.feed({ code: "Backspace", shiftKey: false, timestamp: 200 });
+    expect(backspace.handled).toBe(true);
+    expect(scanner.bufferText).toBe("123");
+    scanner.feed({ code: "Digit9", shiftKey: false, timestamp: 260 });
+    expect(scanner.bufferText).toBe("1239");
+  });
+
+  it("clears the buffer with Escape", () => {
+    const scanner = new HidScanner();
+    scanner.feed({ code: "KeyA", shiftKey: false, timestamp: 10 });
+    scanner.feed({ code: "KeyB", shiftKey: false, timestamp: 30 });
+    const escape = scanner.feed({ code: "Escape", shiftKey: false, timestamp: 40 });
+    expect(escape.handled).toBe(true);
+    expect(scanner.bufferText).toBe("");
+  });
+});

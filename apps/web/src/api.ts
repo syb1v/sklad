@@ -9,10 +9,19 @@ export interface User {
   row_version: number;
 }
 
+export interface AttributeField {
+  key: string;
+  label: string;
+  type: "text" | "textarea" | "integer" | "number" | "boolean" | "choice";
+  required: boolean;
+  options: string[];
+}
+
 export interface Category {
   id: string;
   name: string;
   attribute_schema: Record<string, unknown>;
+  attribute_fields: AttributeField[];
   created_at: string;
   updated_at: string;
   row_version: number;

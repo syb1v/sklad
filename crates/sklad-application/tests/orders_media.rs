@@ -74,6 +74,7 @@ async fn setup() -> Harness {
         .create_category(
             &admin,
             CategoryInput {
+                attribute_fields: None,
                 name: "Электроника".into(),
                 attribute_schema: Some(json!({})),
             },

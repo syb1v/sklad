@@ -86,6 +86,27 @@ Authorization: Bearer sklad_...
 `GET /api/v1/products?search=...&include_images=true` — обычный список с keyset-пагинацией.
 При `include_images=true` у товаров появляется `images` (метаданные, не бинарные данные).
 
+## 2a. Категории и характеристики
+
+`GET /api/v1/categories` возвращает и человекочитаемые поля, и JSON Schema:
+
+```json
+{
+  "name": "Смартфоны",
+  "attribute_fields": [
+    {"key":"color","label":"Цвет","type":"text","required":true,"options":[]},
+    {"key":"storage_gb","label":"Память, ГБ","type":"integer","required":true,"options":[]},
+    {"key":"condition","label":"Состояние","type":"choice","required":false,"options":["Новый","Б/У"]}
+  ],
+  "attribute_schema": {"type":"object","properties":{"color":{"type":"string"}}}
+}
+```
+
+`POST/PATCH /api/v1/categories` принимает `attribute_fields`; бэкенд сам собирает
+`attribute_schema` и валидирует им `products.attributes`. Поддерживаемые типы: `text`, `textarea`,
+`integer`, `number`, `boolean`, `choice`. Старый формат с одной `attribute_schema` по-прежнему
+принимается для совместимости. `attributes` товара в API остаётся JSON-объектом.
+
 ## 3. Фотографии товара
 
 До 10 фото на товар. Форматы JPEG, PNG, WebP; до 10 МБ; размеры до 12000×12000.

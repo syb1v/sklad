@@ -158,7 +158,7 @@ export function SalePage() {
     [addProduct, focusScan],
   );
 
-  const { buffer } = useHidScanner(true, (code, source) => void handleDetected(code, source));
+  const { buffer, reset } = useHidScanner(true, (code, source) => void handleDetected(code, source));
 
   const totalCents = useMemo(
     () =>
@@ -311,6 +311,21 @@ export function SalePage() {
                   placeholder="Сканируйте штрихкод или введите его и нажмите Enter"
                   aria-label="Поле сканера штрихкода"
                 />
+                {buffer && (
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="Очистить поле сканера"
+                    title="Очистить (Esc)"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      reset();
+                      scanInputRef.current?.focus();
+                    }}
+                  >
+                    <Icon name="close" />
+                  </button>
+                )}
               </div>
               <div className="scan-hint">
                 Штрихкоды — дополнительный быстрый способ. Основной поиск — по названию и

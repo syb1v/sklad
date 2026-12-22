@@ -2,7 +2,7 @@ use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use sklad_domain::{Permission, validate_money};
 use sklad_postgres::catalog as repo;
-use sklad_postgres::models::{BrandView, CategoryView, Page, ProductView};
+use sklad_postgres::models::{AttributeField, BrandView, CategoryView, Page, ProductView};
 use sklad_postgres::{constraint_name, is_unique_violation};
 use uuid::Uuid;
 
@@ -29,7 +29,7 @@ impl Service {
     ) -> Result<CategoryView, ServiceError> {
         self.require(principal, Permission::CatalogWrite)?;
         let name = validate_name("name", &input.name, 128)?;
-        let schema = validate_category_schema(input.attribute_schema)?;
+        let (schema, fields) = resolve_category_attributes(&input)?;
         let mut conn = self.db.pool.acquire().await?;
         if repo::category_name_exists(&mut conn, &name, None).await? {
             return Err(ServiceError::conflict(
@@ -37,7 +37,7 @@ impl Service {
                 "Категория с таким названием уже существует",
             ));
         }
-        repo::insert_category(&mut conn, new_id(), &name, &schema)
+        repo::insert_category(&mut conn, new_id(), &name, &schema, &fields)
             .await
             .map_err(map_category_insert_error)
     }
@@ -50,7 +50,7 @@ impl Service {
     ) -> Result<CategoryView, ServiceError> {
         self.require(principal, Permission::CatalogWrite)?;
         let name = validate_name("name", &input.name, 128)?;
-        let schema = validate_category_schema(input.attribute_schema)?;
+        let (schema, fields) = resolve_category_attributes(&input)?;
 
         let mut tx = self.db.pool.begin().await?;
         if repo::get_category(&mut tx, category_id).await?.is_none() {
@@ -72,7 +72,7 @@ impl Service {
                 ));
             }
         }
-        let category = repo::update_category(&mut tx, category_id, &name, &schema)
+        let category = repo::update_category(&mut tx, category_id, &name, &schema, &fields)
             .await?
             .ok_or_else(|| ServiceError::not_found("Категория не найдена"))?;
         tx.commit().await?;
@@ -507,6 +507,170 @@ fn validate_barcode(value: &str) -> Result<String, ServiceError> {
     Ok(value.to_owned())
 }
 
+fn resolve_category_attributes(
+    input: &CategoryInput,
+) -> Result<(Value, Vec<AttributeField>), ServiceError> {
+    if let Some(fields) = &input.attribute_fields {
+        let fields = normalize_attribute_fields(fields)?;
+        let schema = compile_attribute_schema(&fields);
+        return Ok((schema, fields));
+    }
+    let schema = validate_category_schema(input.attribute_schema.clone())?;
+    let fields = fields_from_schema(&schema);
+    Ok((schema, fields))
+}
+
+fn normalize_attribute_fields(
+    fields: &[AttributeField],
+) -> Result<Vec<AttributeField>, ServiceError> {
+    let mut result = Vec::with_capacity(fields.len());
+    let mut seen = std::collections::HashSet::new();
+    for (index, field) in fields.iter().enumerate() {
+        let key = field.key.trim().to_owned();
+        if key.is_empty()
+            || key.chars().count() > 64
+            || !key.chars().next().is_some_and(|ch| ch.is_ascii_lowercase())
+            || !key
+                .chars()
+                .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
+        {
+            return Err(ServiceError::field(
+                format!("attribute_fields[{index}].key"),
+                "код поля: латиница в нижнем регистре, цифры, _, начинается с буквы",
+            ));
+        }
+        if !seen.insert(key.clone()) {
+            return Err(ServiceError::field(
+                format!("attribute_fields[{index}].key"),
+                "код поля должен быть уникальным",
+            ));
+        }
+        let label = field.label.trim().to_owned();
+        if label.is_empty() || label.chars().count() > 128 {
+            return Err(ServiceError::field(
+                format!("attribute_fields[{index}].label"),
+                "название поля от 1 до 128 символов",
+            ));
+        }
+        let kind = field.kind.trim().to_ascii_lowercase();
+        if !matches!(
+            kind.as_str(),
+            "text" | "textarea" | "integer" | "number" | "boolean" | "choice"
+        ) {
+            return Err(ServiceError::field(
+                format!("attribute_fields[{index}].type"),
+                "неизвестный тип поля",
+            ));
+        }
+        let mut options = Vec::new();
+        if kind == "choice" {
+            for option in &field.options {
+                let option = option.trim();
+                if !option.is_empty() && !options.iter().any(|item: &String| item == option) {
+                    options.push(option.to_owned());
+                }
+            }
+            if options.is_empty() {
+                return Err(ServiceError::field(
+                    format!("attribute_fields[{index}].options"),
+                    "для выбора нужен хотя бы один вариант",
+                ));
+            }
+        }
+        result.push(AttributeField {
+            key,
+            label,
+            kind,
+            required: field.required,
+            options,
+        });
+    }
+    Ok(result)
+}
+
+fn compile_attribute_schema(fields: &[AttributeField]) -> Value {
+    let mut properties = serde_json::Map::new();
+    let mut required = Vec::new();
+    for field in fields {
+        let mut property = serde_json::Map::new();
+        let json_type = match field.kind.as_str() {
+            "integer" => "integer",
+            "number" => "number",
+            "boolean" => "boolean",
+            _ => "string",
+        };
+        property.insert("type".into(), Value::String(json_type.into()));
+        property.insert("title".into(), Value::String(field.label.clone()));
+        if field.kind == "choice" {
+            property.insert(
+                "enum".into(),
+                Value::Array(field.options.iter().cloned().map(Value::String).collect()),
+            );
+        }
+        properties.insert(field.key.clone(), Value::Object(property));
+        if field.required {
+            required.push(Value::String(field.key.clone()));
+        }
+    }
+    json!({
+        "type": "object",
+        "properties": Value::Object(properties),
+        "required": Value::Array(required),
+        "additionalProperties": true,
+    })
+}
+
+fn fields_from_schema(schema: &Value) -> Vec<AttributeField> {
+    let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let required: Vec<&str> = schema
+        .get("required")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let mut keys: Vec<&String> = properties.keys().collect();
+    keys.sort();
+    keys.into_iter()
+        .map(|key| {
+            let value = &properties[key];
+            let options: Vec<String> = value
+                .get("enum")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let kind = if !options.is_empty() {
+                "choice"
+            } else {
+                match value.get("type").and_then(Value::as_str) {
+                    Some("integer") => "integer",
+                    Some("number") => "number",
+                    Some("boolean") => "boolean",
+                    _ => "text",
+                }
+            };
+            AttributeField {
+                key: key.clone(),
+                label: value
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .filter(|title| !title.trim().is_empty())
+                    .unwrap_or(key)
+                    .to_owned(),
+                kind: kind.to_owned(),
+                required: required.contains(&key.as_str()),
+                options,
+            }
+        })
+        .collect()
+}
+
 fn validate_category_schema(schema: Option<Value>) -> Result<Value, ServiceError> {
     let schema = schema.unwrap_or_else(|| json!({}));
     if !schema.is_object() {
@@ -567,5 +731,86 @@ fn map_product_write_error(error: sqlx::Error) -> ServiceError {
         }
         Some("products_brand_id_fkey") => ServiceError::field("brand_id", "бренд не найден"),
         _ => error.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn field(
+        key: &str,
+        label: &str,
+        kind: &str,
+        required: bool,
+        options: &[&str],
+    ) -> AttributeField {
+        AttributeField {
+            key: key.into(),
+            label: label.into(),
+            kind: kind.into(),
+            required,
+            options: options.iter().map(|value| (*value).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn attribute_fields_compile_to_json_schema_and_roundtrip() {
+        let input = vec![
+            field("color", "Цвет", "text", true, &[]),
+            field("storage_gb", "Память, ГБ", "integer", true, &[]),
+            field("condition", "Состояние", "choice", false, &["Новый", "Б/У"]),
+            field("warranty", "Гарантия", "boolean", false, &[]),
+        ];
+        let fields = normalize_attribute_fields(&input).expect("fields");
+        let schema = compile_attribute_schema(&fields);
+        assert_eq!(schema["properties"]["color"]["type"], "string");
+        assert_eq!(schema["properties"]["storage_gb"]["type"], "integer");
+        assert_eq!(schema["properties"]["condition"]["enum"][0], "Новый");
+        assert_eq!(schema["required"], json!(["color", "storage_gb"]));
+        assert!(
+            jsonschema::validate(
+                &schema,
+                &json!({"color": "black", "storage_gb": 128, "condition": "Новый"})
+            )
+            .is_ok()
+        );
+        assert!(jsonschema::validate(&schema, &json!({"color": "black"})).is_err());
+
+        let mut parsed = fields_from_schema(&schema);
+        let mut expected = fields.clone();
+        parsed.sort_by(|left, right| left.key.cmp(&right.key));
+        expected.sort_by(|left, right| left.key.cmp(&right.key));
+        assert_eq!(parsed, expected);
+    }
+
+    #[test]
+    fn attribute_fields_validation_rejects_duplicates_and_empty_choice() {
+        let duplicate = vec![
+            field("color", "Цвет", "text", false, &[]),
+            field("color", "Другой цвет", "text", false, &[]),
+        ];
+        assert!(normalize_attribute_fields(&duplicate).is_err());
+        let no_options = vec![field("condition", "Состояние", "choice", false, &[])];
+        assert!(normalize_attribute_fields(&no_options).is_err());
+        let bad_key = vec![field("Цвет", "Цвет", "text", false, &[])];
+        assert!(normalize_attribute_fields(&bad_key).is_err());
+    }
+
+    #[test]
+    fn legacy_schema_is_converted_to_human_fields() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "color": {"type": "string", "title": "Цвет"}
+            },
+            "required": ["color"]
+        });
+        let fields = fields_from_schema(&schema);
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].key, "color");
+        assert_eq!(fields[0].label, "Цвет");
+        assert_eq!(fields[0].kind, "text");
+        assert!(fields[0].required);
     }
 }

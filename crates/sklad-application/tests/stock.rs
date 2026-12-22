@@ -80,6 +80,7 @@ async fn seed_product(
         .create_category(
             admin,
             CategoryInput {
+                attribute_fields: None,
                 name: format!("Категория {article}"),
                 attribute_schema: Some(json!({
                     "type": "object",

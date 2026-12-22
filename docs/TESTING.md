@@ -8,14 +8,14 @@ PostgreSQL 17.11 запускается в Docker. Ниже — фактичес
 - `cargo fmt --all -- --check`.
 - `cargo check --workspace --all-targets`.
 - `cargo clippy --workspace --all-targets -- -D warnings`.
-- `cargo test --workspace` (10 Rust-тестов): unit-тесты домена, интеграционные тесты
+- `cargo test --workspace` (13 Rust-тестов): unit-тесты домена, интеграционные тесты
   `sklad-application` на testcontainers (гонка 20 продаж на 5 единиц, идемпотентность, права,
   runtime-роль, заказы и резервы, 10 фото/лимит/порядок/удаление, офлайн-sync с
   идемпотентностью и отказами, атомарные перемещения между складами с сохранением общего
   остатка), API-тест `sklad-api` (cookie/CSRF, 401/403, идемпотентность, keyset-пагинация,
   скрытие закупки, API-токен → поиск → заказ → выдача), тест согласованности версий.
 - `cargo sqlx prepare --workspace --check`.
-- `npm --prefix apps/web run test` (6 тестов HID-сканера) и `npm --prefix apps/web run build`.
+- `npm --prefix apps/web run test` (8 тестов HID-сканера) и `npm --prefix apps/web run build`.
 - Tauri: `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml` (SQLite roundtrip), запуск окна, автозапуск API, создание `offline.sqlite3` и заполнение `kv.snapshot` после входа.
 - Ручная проверка через Playwright: вход, товары, приход, продажа со сканером и быстрым поиском,
   журнал, заказы, API-токены, склады; мобильная ширина 390px; остановка API → офлайн-поиск,
