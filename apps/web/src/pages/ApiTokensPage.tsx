@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import type { ColumnDef, StockFeatures } from "@tanstack/react-table";
 import { api, errorText, formatDateTime, type ApiToken } from "../api";
-import { DataTable, ErrorBanner, Icon, Modal, Notice } from "../components";
+import { DataTable, ErrorBanner, Icon, Modal } from "../components";
+import { toast } from "../toast";
 
 const SCOPES: Array<[string, string]> = [
   ["catalog:read", "Каталог, фото и остатки"],
@@ -16,7 +17,6 @@ const SCOPES: Array<[string, string]> = [
 export function ApiTokensPage() {
   const [tokens, setTokens] = useState<ApiToken[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<{ token: string; name: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -36,14 +36,12 @@ export function ApiTokensPage() {
 
   async function revoke(token: ApiToken) {
     setBusyId(token.id);
-    setError(null);
-    setNotice(null);
     try {
       await api<ApiToken>(`/api-tokens/${token.id}`, { method: "DELETE" });
-      setNotice(`Токен «${token.name}» отозван`);
+      toast.success(`Токен «${token.name}» отозван`);
       await load();
     } catch (err) {
-      setError(errorText(err));
+      toast.error(errorText(err));
     } finally {
       setBusyId(null);
     }
@@ -129,7 +127,6 @@ export function ApiTokensPage() {
       </div>
 
       <ErrorBanner message={error} />
-      <Notice message={notice} />
       {created && (
         <div className="token-reveal">
           <div>
@@ -142,7 +139,7 @@ export function ApiTokensPage() {
             type="button"
             onClick={() => {
               void navigator.clipboard?.writeText(created.token);
-              setNotice("Токен скопирован в буфер обмена");
+              toast.info("Токен скопирован в буфер обмена");
             }}
           >
             Скопировать
@@ -175,7 +172,7 @@ export function ApiTokensPage() {
           onCreated={(result, name) => {
             setCreating(false);
             setCreated({ token: result.token, name });
-            setNotice("API-токен создан");
+            toast.success("API-токен создан");
             void load();
           }}
         />

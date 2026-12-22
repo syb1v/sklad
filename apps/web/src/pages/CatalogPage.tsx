@@ -12,7 +12,8 @@ import {
   type Product,
   type ProductImage,
 } from "../api";
-import { AuthImage, DataTable, ErrorBanner, Icon, Modal, Notice } from "../components";
+import { AuthImage, DataTable, ErrorBanner, Icon, Modal } from "../components";
+import { toast } from "../toast";
 
 export function CatalogPage({ user }: { user: Me }) {
   const canWrite = user.role !== "cashier";
@@ -22,7 +23,6 @@ export function CatalogPage({ user }: { user: Me }) {
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [editing, setEditing] = useState<Product | null | "new">(null);
   const [meta, setMeta] = useState<"categories" | "brands" | null>(null);
 
@@ -162,7 +162,6 @@ export function CatalogPage({ user }: { user: Me }) {
       </div>
 
       <ErrorBanner message={error} />
-      <Notice message={notice} />
       {loading && <div className="loading-line" />}
 
       <form className="toolbar" onSubmit={submitSearch}>
@@ -206,7 +205,7 @@ export function CatalogPage({ user }: { user: Me }) {
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
-            setNotice(editing === "new" ? "Товар создан" : "Товар обновлён");
+            toast.success(editing === "new" ? "Товар создан" : "Товар обновлён");
             void loadProducts(search);
           }}
         />
@@ -624,6 +623,7 @@ function CategoriesManager({
     setBusy(true);
     try {
       await api<void>(`/categories/${category.id}`, { method: "DELETE" });
+      toast.success(`Категория «${category.name}» удалена`);
       onChanged();
     } catch (err) {
       setError(errorText(err));
@@ -639,6 +639,7 @@ function CategoriesManager({
         onClose={() => setEditing(null)}
         onSaved={() => {
           setEditing(null);
+          toast.success("Категория сохранена");
           onChanged();
         }}
       />
@@ -895,6 +896,7 @@ function BrandsManager({
     try {
       await api<Brand>("/brands", { body: { name } });
       setName("");
+      toast.success(`Бренд «${name.trim()}» добавлен`);
       onChanged();
     } catch (err) {
       setError(errorText(err));
@@ -909,6 +911,7 @@ function BrandsManager({
     try {
       await api<Brand>(`/brands/${brand.id}`, { method: "PATCH", body: { name: editingName } });
       setEditingId(null);
+      toast.success("Бренд переименован");
       onChanged();
     } catch (err) {
       setError(errorText(err));
@@ -923,6 +926,7 @@ function BrandsManager({
     setBusy(true);
     try {
       await api<void>(`/brands/${brand.id}`, { method: "DELETE" });
+      toast.success(`Бренд «${brand.name}» удалён`);
       onChanged();
     } catch (err) {
       setError(errorText(err));

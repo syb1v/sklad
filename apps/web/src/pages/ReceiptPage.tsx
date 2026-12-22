@@ -11,7 +11,8 @@ import {
   type StockDocument,
   type Warehouse,
 } from "../api";
-import { DataTable, ErrorBanner, Icon, Notice } from "../components";
+import { DataTable, ErrorBanner, Icon } from "../components";
+import { toast } from "../toast";
 
 interface ReceiptLineDraft {
   key: number;
@@ -33,7 +34,6 @@ export function ReceiptPage() {
   const [lines, setLines] = useState<ReceiptLineDraft[]>([emptyLine()]);
   const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey());
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -78,7 +78,6 @@ export function ReceiptPage() {
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(null);
-    setNotice(null);
     const prepared = lines
       .filter((line) => line.productId)
       .map((line) => ({
@@ -104,12 +103,12 @@ export function ReceiptPage() {
         idempotencyKey,
         body: { warehouse_id: warehouseId, lines: prepared },
       });
-      setNotice(`Приход ${doc.id.slice(0, 8)} проведён на сумму ${formatMoney(doc.total)} ₽`);
+      toast.success(`Приход ${doc.id.slice(0, 8)} проведён на сумму ${formatMoney(doc.total)} ₽`);
       setLines([emptyLine()]);
       const receiptPage = await api<Page<StockDocument>>("/receipts?limit=100");
       setDocuments(receiptPage.items);
     } catch (err) {
-      setError(errorText(err));
+      toast.error(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -168,7 +167,6 @@ export function ReceiptPage() {
       </div>
 
       <ErrorBanner message={error} />
-      <Notice message={notice} />
 
       <section className="panel" style={{ marginBottom: 20 }}>
         <header className="panel-head">

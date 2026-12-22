@@ -5,7 +5,7 @@
 категориям и центральная PostgreSQL как единственный источник истины.
 
 - Репозиторий: <https://github.com/syb1v/sklad>
-- Текущая версия: [`VERSION`](VERSION) — `0.7.1`
+- Текущая версия: [`VERSION`](VERSION) — `0.7.2`
 - История изменений: [`CHANGELOG.md`](CHANGELOG.md)
 
 ## Статус
@@ -86,6 +86,12 @@ cargo build --release -p sklad-server --features embed-ui
 `sklad-desktop` — окно Tauri 2. Если локальный API на 18090 не запущен, приложение само запускает
 соседний бинарник `sklad` (PostgreSQL должен быть поднят: `docker start sklad-pg`). В Tauri
 офлайн-снимок и очередь хранятся в `offline.sqlite3` в app data dir; в web/PWA — в IndexedDB.
+Чтобы приложение появилось в меню приложений с иконкой, выполните:
+
+```bash
+scripts/install-desktop.sh
+```
+
 Для сборки:
 
 ```bash
@@ -121,6 +127,7 @@ testcontainers, поэтому нужен доступный Docker. Подро�
 - **Заказы:** немедленный резерв, ручная отмена, выдача, внешний номер, способ оплаты.
 - **API:** API-токены со scopes, `/orders`, `/products/search`, `/product-images`, `/offline/sync`.
 - **Офлайн:** PWA/Tauri-кэш всего каталога и остатков, очередь продаж, выдач и списаний, конфликты.
+- **Интерфейс:** светлая и тёмная темы, очередь тостов с автозакрытием, HID-сканер.
 - **Надёжность:** идемпотентность, транзакции, advisory lock по товару, отсутствие отрицательного остатка.
 
 ## Документация
@@ -156,7 +163,7 @@ verification/              SQL-проверки схемы, race-тест, гр�
 
 ## Версионирование
 
-Используется SemVer и теги `vX.Y.Z`. Версия `0.7.1` синхронизирована в `VERSION`, `Cargo.toml`,
+Используется SemVer и теги `vX.Y.Z`. Версия `0.7.2` синхронизирована в `VERSION`, `Cargo.toml`,
 `apps/web/package.json`, `apps/web/package-lock.json` и `CHANGELOG.md`; тест
 `apps/sklad-server/tests/version.rs` проверяет согласованность. Порядок выпуска — в
 [`docs/VERSIONING.md`](docs/VERSIONING.md).

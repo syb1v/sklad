@@ -15,7 +15,7 @@ import {
   type StockDocument,
   type Warehouse,
 } from "../api";
-import { DataTable, ErrorBanner, Icon, Notice } from "../components";
+import { DataTable, ErrorBanner, Icon } from "../components";
 import {
   enqueueOffline,
   getCachedCatalog,
@@ -29,6 +29,7 @@ import {
   changeCartQty,
   type CartLine,
 } from "../saleCart";
+import { toast } from "../toast";
 import { useHidScanner } from "../useHidScanner";
 
 export function SalePage() {
@@ -44,7 +45,6 @@ export function SalePage() {
   const linesRef = useRef<CartLine[]>([]);
   const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey());
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const scanInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -79,7 +79,7 @@ export function SalePage() {
         if (cached.warehouses.length > 0) {
           setWarehouses(cached.warehouses);
           setWarehouseId((current) => current || cached.warehouses[0]?.id || "");
-          setNotice("Нет сети: работаем с офлайн-кэшем каталога");
+          toast.warning("Нет сети: работаем с офлайн-кэшем каталога");
           return;
         }
       }
@@ -127,19 +127,18 @@ export function SalePage() {
   }, [searchQuery, warehouseId]);
 
   const addProduct = useCallback(
-    (product: Product, availableQty: number, focus = true): boolean => {
+    (product: Product, availableQty: number, focus = true, suffix = ""): boolean => {
       if (!warehouseId) {
-        setError("Сначала выберите склад");
+        toast.error("Сначала выберите склад");
         return false;
       }
       const outcome = addProductToCart(linesRef.current, product, availableQty);
       setLines(outcome.lines);
       if (outcome.added) {
         setError(null);
-        setNotice(outcome.message);
+        toast.success(`${product.article} · ${product.name} — добавлен${suffix}`);
       } else {
-        setError(outcome.message);
-        setNotice(null);
+        toast.error(outcome.message);
       }
       if (focus) focusScan();
       return outcome.added;
@@ -149,10 +148,8 @@ export function SalePage() {
 
   const handleDetected = useCallback(
     async (code: string, source: "hid" | "manual") => {
-      setError(null);
-      setNotice(null);
       if (!warehouseId) {
-        setError("Сначала выберите склад");
+        toast.error("Сначала выберите склад");
         focusScan();
         return;
       }
@@ -163,22 +160,21 @@ export function SalePage() {
         const product = await api<SearchProductResult>(
           `/barcodes/${encodeURIComponent(code)}?${params}`,
         );
-        const added = addProduct(product, product.available_qty ?? 0);
-        if (added && source === "manual") {
-          setNotice(`${product.article} · ${product.name} — добавлен (ручной ввод)`);
-        }
+        addProduct(product, product.available_qty ?? 0, true, source === "manual" ? " (ручной ввод)" : "");
       } catch (err) {
         if (isNetworkError(err)) {
           const offline = await offlineBarcodeLookup(code, warehouseId);
           if (offline) {
-            const added = addProduct(offline, offline.available_qty ?? 0);
-            if (added && source === "manual") {
-              setNotice(`${offline.article} · ${offline.name} — добавлен (офлайн, ручной ввод)`);
-            }
+            addProduct(
+              offline,
+              offline.available_qty ?? 0,
+              true,
+              source === "manual" ? " (офлайн, ручной ввод)" : " (офлайн)",
+            );
             return;
           }
         }
-        setError(`Штрихкод ${code}: ${errorText(err)}`);
+        toast.error(`Штрихкод ${code}: ${errorText(err)}`);
         focusScan();
       } finally {
         inFlight.current.delete(code);
@@ -233,7 +229,6 @@ export function SalePage() {
 
   async function checkout() {
     setError(null);
-    setNotice(null);
     if (!warehouseId) {
       setError("Выберите склад");
       return;
@@ -253,7 +248,7 @@ export function SalePage() {
           lines: lines.map((line) => ({ product_id: line.product.id, qty: line.qty })),
         },
       });
-      setNotice(
+      toast.success(
         `Продажа ${doc.id.slice(0, 8)} проведена на ${formatMoney(doc.total)} ₽ (${paymentMethod})`,
       );
       setLines([]);
@@ -267,7 +262,7 @@ export function SalePage() {
           payment_note: paymentNote.trim() || null,
           lines: lines.map((line) => ({ product_id: line.product.id, qty: line.qty })),
         });
-        setNotice(
+        toast.warning(
           `Нет сети: продажа поставлена в офлайн-очередь (#${op.sequence}). Она синхронизируется автоматически; при нехватке остатка сервер её отклонит.`,
         );
         setLines([]);
@@ -275,13 +270,13 @@ export function SalePage() {
       } else if (err instanceof ApiError && err.code === "insufficient_stock") {
         const refreshed = await refreshCartAvailability(warehouseId, lines);
         setLines(refreshed.lines);
-        setError(
+        toast.error(
           refreshed.adjusted
             ? "Остаток на складе изменился — корзина обновлена по актуальным данным."
             : errorText(err),
         );
       } else {
-        setError(errorText(err));
+        toast.error(errorText(err));
       }
     } finally {
       setBusy(false);
@@ -341,7 +336,6 @@ export function SalePage() {
       </div>
 
       <ErrorBanner message={error} />
-      <Notice message={notice} />
 
       <div className="pos-layout">
         <div className="stack">

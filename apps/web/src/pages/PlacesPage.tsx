@@ -6,14 +6,14 @@ import {
   type Register,
   type Warehouse,
 } from "../api";
-import { ErrorBanner, Notice } from "../components";
+import { ErrorBanner } from "../components";
+import { toast } from "../toast";
 
 export function PlacesPage({ user }: { user: Me }) {
   const canManage = user.role === "admin";
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [registers, setRegisters] = useState<Register[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -48,14 +48,13 @@ export function PlacesPage({ user }: { user: Me }) {
         </div>
       </div>
       <ErrorBanner message={error} />
-      <Notice message={notice} />
 
       <div className="places-grid">
         <WarehousesPanel
           warehouses={warehouses}
           canManage={canManage}
           onCreated={() => {
-            setNotice("Склад создан");
+            toast.success("Склад создан");
             void load();
           }}
           onError={setError}

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api, errorText, isDesktopRuntime, setDesktopToken, type LoginResponse, type Me } from "../api";
-import { ErrorBanner, Icon } from "../components";
+import { ErrorBanner, Icon, ThemeToggle } from "../components";
 
 export function LoginPage({
   onLogin,
@@ -57,6 +57,9 @@ export function LoginPage({
       </section>
 
       <section className="login-form-side">
+        <div className="login-theme">
+          <ThemeToggle />
+        </div>
         <form className="login-form" onSubmit={submit}>
           <h2>Вход в рабочее место</h2>
           <p className="lead">Учётные записи создаёт администратор магазина.</p>

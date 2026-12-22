@@ -12,7 +12,8 @@ import {
   type Product,
   type Warehouse,
 } from "../api";
-import { DataTable, ErrorBanner, Icon, Modal, Notice } from "../components";
+import { DataTable, ErrorBanner, Icon, Modal } from "../components";
+import { toast } from "../toast";
 import { enqueueOffline, getCachedCatalog, isNetworkError } from "../offline";
 
 const PAYMENTS: Array<[string, string]> = [
@@ -29,7 +30,6 @@ export function OrdersPage({ user }: { user: Me }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [status, setStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [fulfilling, setFulfilling] = useState<Order | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -53,7 +53,7 @@ export function OrdersPage({ user }: { user: Me }) {
         setWarehouses(cached.warehouses);
         setProducts(cached.products);
         setOrders(status && status !== "reserved" ? [] : cached.reservedOrders);
-        setNotice("Нет сети: показаны зарезервированные заказы из офлайн-кэша");
+        toast.warning("Нет сети: показаны зарезервированные заказы из офлайн-кэша");
         return;
       }
       setError(errorText(err));
@@ -66,14 +66,12 @@ export function OrdersPage({ user }: { user: Me }) {
 
   async function cancelOrder(order: Order) {
     setBusyId(order.id);
-    setError(null);
-    setNotice(null);
     try {
       await api<Order>(`/orders/${order.id}/cancel`, { method: "POST" });
-      setNotice("Заказ отменён, резерв возвращён в доступный остаток");
+      toast.success("Заказ отменён, резерв возвращён в доступный остаток");
       await load();
     } catch (err) {
-      setError(errorText(err));
+      toast.error(errorText(err));
     } finally {
       setBusyId(null);
     }
@@ -202,7 +200,6 @@ export function OrdersPage({ user }: { user: Me }) {
       </div>
 
       <ErrorBanner message={error} />
-      <Notice message={notice} />
 
       <div className="toolbar">
         <div className="segmented">
@@ -237,7 +234,7 @@ export function OrdersPage({ user }: { user: Me }) {
           onClose={() => setCreating(false)}
           onCreated={() => {
             setCreating(false);
-            setNotice("Заказ создан, товар зарезервирован");
+            toast.success("Заказ создан, товар зарезервирован");
             void load();
           }}
         />
@@ -248,14 +245,14 @@ export function OrdersPage({ user }: { user: Me }) {
           onClose={() => setFulfilling(null)}
           onDone={() => {
             setFulfilling(null);
-            setNotice("Заказ выдан, продажа проведена");
+            toast.success("Заказ выдан, продажа проведена");
             void load();
           }}
           onQueued={() => {
             const orderId = fulfilling.id;
             setFulfilling(null);
             setOrders((current) => current.filter((order) => order.id !== orderId));
-            setNotice("Нет сети: выдача заказа поставлена в офлайн-очередь");
+            toast.warning("Нет сети: выдача заказа поставлена в офлайн-очередь");
           }}
         />
       )}

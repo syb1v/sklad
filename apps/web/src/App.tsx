@@ -20,7 +20,7 @@ import {
   syncOfflineOutbox,
   type OutboxOp,
 } from "./offline";
-import { Icon } from "./components";
+import { Icon, ThemeToggle, Toaster } from "./components";
 import { CatalogPage } from "./pages/CatalogPage";
 import { LoginPage } from "./pages/LoginPage";
 import { OrdersPage } from "./pages/OrdersPage";
@@ -136,14 +136,22 @@ export function App() {
 
   if (checking) {
     return (
-      <div className="login-form-side" style={{ minHeight: "100vh" }}>
-        <div className="muted">Проверяем сессию…</div>
-      </div>
+      <>
+        <div className="login-form-side" style={{ minHeight: "100vh" }}>
+          <div className="muted">Проверяем сессию…</div>
+        </div>
+        <Toaster />
+      </>
     );
   }
 
   if (!user) {
-    return <LoginPage onLogin={handleLogin} />;
+    return (
+      <>
+        <LoginPage onLogin={handleLogin} />
+        <Toaster />
+      </>
+    );
   }
 
   const available = NAV.filter((item) => item.roles.includes(user.role));
@@ -199,6 +207,7 @@ export function App() {
                 <span>{roleLabel(user.role)}</span>
               </div>
             </div>
+            <ThemeToggle />
             <button
               className="icon-button"
               type="button"
@@ -224,6 +233,7 @@ export function App() {
           {page === "settings" && <SettingsPage user={user} />}
         </main>
       </div>
+      <Toaster />
     </div>
   );
 }

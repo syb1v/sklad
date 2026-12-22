@@ -11,7 +11,8 @@ import {
   type TransferView,
   type Warehouse,
 } from "../api";
-import { DataTable, ErrorBanner, Icon, Notice } from "../components";
+import { DataTable, ErrorBanner, Icon } from "../components";
+import { toast } from "../toast";
 
 interface TransferLineDraft {
   key: number;
@@ -35,7 +36,6 @@ export function TransfersPage({ user }: { user: Me }) {
   const [lines, setLines] = useState<TransferLineDraft[]>([emptyLine()]);
   const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey());
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -74,7 +74,6 @@ export function TransfersPage({ user }: { user: Me }) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(null);
-    setNotice(null);
     if (!fromWarehouseId || !toWarehouseId) {
       setError("Выберите склады");
       return;
@@ -108,7 +107,7 @@ export function TransfersPage({ user }: { user: Me }) {
           lines: prepared,
         },
       });
-      setNotice(
+      toast.success(
         `Перемещение ${transfer.id.slice(0, 8)}: ${transfer.from_warehouse_name} → ${transfer.to_warehouse_name}, ${transfer.total_qty} шт.`,
       );
       setLines([emptyLine()]);
@@ -116,7 +115,7 @@ export function TransfersPage({ user }: { user: Me }) {
       const transferPage = await api<Page<TransferView>>("/transfers?limit=100");
       setTransfers(transferPage.items);
     } catch (err) {
-      setError(errorText(err));
+      toast.error(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -175,7 +174,6 @@ export function TransfersPage({ user }: { user: Me }) {
       </div>
 
       <ErrorBanner message={error} />
-      <Notice message={notice} />
 
       {canCreate && (
         <section className="panel" style={{ marginBottom: 20 }}>

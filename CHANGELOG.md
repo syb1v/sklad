@@ -7,6 +7,30 @@
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-22
+
+### Added
+
+- Глобальные тосты с очередью: типы success/error/info/warning, автозакрытие, полоса
+  прогресса, ручное закрытие и счётчик оставшихся уведомлений.
+- Переключатель светлой и тёмной темы в верхней панели и на экране входа; выбор сохраняется
+  в `localStorage`, тёмная палитра переведена на CSS-переменные.
+- `scripts/install-desktop.sh`: установка SKLAD в `~/.local/share/sklad`, иконка и ярлык
+  `ru.boryan.sklad.desktop` в меню приложений.
+
+### Fixed
+
+- Desktop-бинарник переименован в `release/sklad-desktop` без версии в имени: файл
+  `sklad-desktop-0.7.1` из-за окончания `.1` определялся Linux как man-страница
+  (`application/x-troff-man`) и не открывался как приложение.
+- Уведомления на страницах переведены с локальных баннеров на общие тосты; ошибки действий
+  показываются тостами, ошибки форм и загрузки остаются рядом с контекстом.
+- Убраны оставшиеся жёстко заданные светлые цвета из CSS, чтобы тёмная тема выглядела цельно.
+
+### Changed
+
+- Версия поднята до `0.7.2`.
+
 ## [0.7.1] - 2026-12-22
 
 ### Fixed
@@ -148,7 +172,8 @@
 - Офлайн-касса, Telegram-бот, COM-сканер и камера остаются в M2–M4 по `docs/ROADMAP.md`.
 - Локальный тестовый сервер запускается с `BOOTSTRAP_ADMIN_*`; пароли в репозиторий не входят.
 
-[Unreleased]: https://github.com/syb1v/sklad/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/syb1v/sklad/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/syb1v/sklad/releases/tag/v0.7.2
 [0.7.1]: https://github.com/syb1v/sklad/releases/tag/v0.7.1
 [0.7.0]: https://github.com/syb1v/sklad/releases/tag/v0.7.0
 [0.6.0]: https://github.com/syb1v/sklad/releases/tag/v0.6.0

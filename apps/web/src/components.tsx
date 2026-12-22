@@ -7,6 +7,14 @@ import {
 } from "@tanstack/react-table";
 import { useEffect, useState, type ReactNode } from "react";
 import { fetchImageBlob } from "./api";
+import { currentTheme, onThemeChange, toggleTheme, type Theme } from "./theme";
+import {
+  dismissToast,
+  getToastQueue,
+  subscribeToasts,
+  type ToastItem,
+  type ToastTone,
+} from "./toast";
 
 export function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const paths: Record<string, ReactNode> = {
@@ -81,6 +89,26 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
       </>
     ),
     chevron: <path d="m9 6 6 6-6 6" />,
+    check: <path d="m5 12 4 4L19 6" />,
+    alert: (
+      <>
+        <path d="M12 4 3.5 19h17L12 4Z" />
+        <path d="M12 9v4M12 16.5v.1" />
+      </>
+    ),
+    info: (
+      <>
+        <circle cx="12" cy="12" r="8.5" />
+        <path d="M12 11v5M12 7.5v.1" />
+      </>
+    ),
+    sun: (
+      <>
+        <circle cx="12" cy="12" r="4" />
+        <path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4" />
+      </>
+    ),
+    moon: <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z" />,
   };
   return (
     <svg
@@ -104,15 +132,6 @@ export function ErrorBanner({ message }: { message: string | null }) {
   if (!message) return null;
   return (
     <div className="banner banner-error" role="alert">
-      {message}
-    </div>
-  );
-}
-
-export function Notice({ message }: { message: string | null }) {
-  if (!message) return null;
-  return (
-    <div className="banner banner-ok" role="status">
       {message}
     </div>
   );
@@ -219,6 +238,92 @@ export function Delta({ value }: { value: number }) {
   );
 }
 
+
+const TOAST_ICONS: Record<ToastTone, string> = {
+  success: "check",
+  error: "alert",
+  info: "info",
+  warning: "alert",
+};
+
+const TOAST_LABELS: Record<ToastTone, string> = {
+  success: "Готово",
+  error: "Ошибка",
+  info: "Уведомление",
+  warning: "Внимание",
+};
+
+export function Toaster() {
+  const [queue, setQueue] = useState<ToastItem[]>(() => [...getToastQueue()]);
+  useEffect(
+    () =>
+      subscribeToasts(() => {
+        setQueue([...getToastQueue()]);
+      }),
+    [],
+  );
+  const current = queue[0];
+
+  useEffect(() => {
+    if (!current) return;
+    const timer = window.setTimeout(() => dismissToast(current.id), current.duration);
+    return () => window.clearTimeout(timer);
+  }, [current]);
+
+  return (
+    <div className="toaster" aria-live="polite" aria-atomic="false">
+      {current && (
+        <div
+          key={current.id}
+          className={`toast toast-${current.tone}`}
+          role={current.tone === "error" ? "alert" : "status"}
+        >
+          <div className="toast-icon" aria-hidden="true">
+            <Icon name={TOAST_ICONS[current.tone]} size={18} />
+          </div>
+          <div className="toast-content">
+            <div className="toast-title">{TOAST_LABELS[current.tone]}</div>
+            <div className="toast-message">{current.message}</div>
+            {queue.length > 1 && (
+              <span className="toast-more">в очереди ещё {queue.length - 1}</span>
+            )}
+          </div>
+          <button
+            type="button"
+            className="toast-close"
+            aria-label="Закрыть уведомление"
+            title="Закрыть"
+            onClick={() => dismissToast(current.id)}
+          >
+            <Icon name="close" size={15} />
+          </button>
+          <span
+            className="toast-progress"
+            style={{ animationDuration: `${current.duration}ms` }}
+            aria-hidden="true"
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ThemeToggle({ className = "" }: { className?: string }) {
+  const [theme, setThemeState] = useState<Theme>(() => currentTheme());
+  useEffect(() => onThemeChange(setThemeState), []);
+  const label = theme === "dark" ? "Включить светлую тему" : "Включить тёмную тему";
+  return (
+    <button
+      type="button"
+      className={`icon-button theme-toggle${className ? ` ${className}` : ""}`}
+      onClick={() => setThemeState(toggleTheme())}
+      aria-label={label}
+      title={label}
+    >
+      <Icon name={theme === "dark" ? "sun" : "moon"} />
+    </button>
+  );
+}
 
 export function AuthImage({
   imageId,

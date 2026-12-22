@@ -10,7 +10,8 @@ import {
   type StockDocument,
   type Warehouse,
 } from "../api";
-import { DataTable, ErrorBanner, Icon, Notice } from "../components";
+import { DataTable, ErrorBanner, Icon } from "../components";
+import { toast } from "../toast";
 import { enqueueOffline, getCachedCatalog, isNetworkError } from "../offline";
 
 interface WriteoffLineDraft {
@@ -32,7 +33,6 @@ export function WriteoffPage() {
   const [lines, setLines] = useState<WriteoffLineDraft[]>([emptyLine()]);
   const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey());
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -54,7 +54,7 @@ export function WriteoffPage() {
           setWarehouses(cached.warehouses);
           setProducts(cached.products);
           setWarehouseId((current) => current || cached.warehouses[0]?.id || "");
-          setNotice("Нет сети: работаем с офлайн-кэшем каталога");
+          toast.warning("Нет сети: работаем с офлайн-кэшем каталога");
           return;
         }
       }
@@ -79,7 +79,6 @@ export function WriteoffPage() {
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(null);
-    setNotice(null);
     const prepared = lines
       .filter((line) => line.productId)
       .map((line) => ({
@@ -104,7 +103,7 @@ export function WriteoffPage() {
         idempotencyKey,
         body: { warehouse_id: warehouseId, lines: prepared },
       });
-      setNotice(`Списание ${doc.id.slice(0, 8)} проведено`);
+      toast.success(`Списание ${doc.id.slice(0, 8)} проведено`);
       setLines([emptyLine()]);
       const docPage = await api<Page<StockDocument>>("/writeoffs?limit=100");
       setDocuments(docPage.items);
@@ -114,12 +113,12 @@ export function WriteoffPage() {
           warehouse_id: warehouseId,
           lines: prepared,
         });
-        setNotice(
+        toast.warning(
           `Нет сети: списание поставлено в офлайн-очередь (#${op.sequence}). При нехватке остатка сервер его отклонит.`,
         );
         setLines([emptyLine()]);
       } else {
-        setError(errorText(err));
+        toast.error(errorText(err));
       }
     } finally {
       setBusy(false);
@@ -172,7 +171,6 @@ export function WriteoffPage() {
       </div>
 
       <ErrorBanner message={error} />
-      <Notice message={notice} />
 
       <section className="panel" style={{ marginBottom: 20 }}>
         <header className="panel-head">

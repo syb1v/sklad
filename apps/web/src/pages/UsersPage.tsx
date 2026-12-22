@@ -9,14 +9,14 @@ import {
   type Role,
   type User,
 } from "../api";
-import { DataTable, ErrorBanner, Icon, Modal, Notice } from "../components";
+import { DataTable, ErrorBanner, Icon, Modal } from "../components";
+import { toast } from "../toast";
 
 const ROLES: Role[] = ["admin", "manager", "cashier", "storekeeper"];
 
 export function UsersPage({ current }: { current: Me }) {
   const [users, setUsers] = useState<User[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -35,14 +35,12 @@ export function UsersPage({ current }: { current: Me }) {
 
   async function patchUser(user: User, body: { role?: Role; is_active?: boolean }) {
     setBusyId(user.id);
-    setError(null);
-    setNotice(null);
     try {
       await api<User>(`/users/${user.id}`, { method: "PATCH", body });
-      setNotice("Пользователь обновлён");
+      toast.success("Пользователь обновлён");
       await load();
     } catch (err) {
-      setError(errorText(err));
+      toast.error(errorText(err));
     } finally {
       setBusyId(null);
     }
@@ -120,7 +118,6 @@ export function UsersPage({ current }: { current: Me }) {
       </div>
 
       <ErrorBanner message={error} />
-      <Notice message={notice} />
 
       <DataTable
         columns={columns}
@@ -134,7 +131,7 @@ export function UsersPage({ current }: { current: Me }) {
           onClose={() => setCreating(false)}
           onCreated={() => {
             setCreating(false);
-            setNotice("Пользователь создан");
+            toast.success("Пользователь создан");
             void load();
           }}
         />
