@@ -7,6 +7,21 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
+### Added
+
+- Tauri offline storage on SQLite (`offline.sqlite3` в app data dir): снимок каталога, очередь
+  операций, счётчик sequence и device_id хранятся через Rust-команды Tauri.
+- Адаптер фронтенда: в Tauri очередь/кэш идут через SQLite-команды, в web/PWA — через IndexedDB.
+- Rust-тест roundtrip SQLite-хранилища.
+- Команды Tauri: snapshot get/put, outbox put/list/delete, next sequence, device id.
+
+### Changed
+
+- Версия поднята до `0.6.0`.
+- В Tauri синхронизация отправляет `device_kind=tauri` и `label=SKLAD Desktop`.
+
 ## [0.5.0] - 2026-12-21
 
 ### Added
@@ -96,7 +111,8 @@
 - Офлайн-касса, Telegram-бот, COM-сканер и камера остаются в M2–M4 по `docs/ROADMAP.md`.
 - Локальный тестовый сервер запускается с `BOOTSTRAP_ADMIN_*`; пароли в репозиторий не входят.
 
-[Unreleased]: https://github.com/syb1v/sklad/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/syb1v/sklad/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/syb1v/sklad/releases/tag/v0.6.0
 [0.5.0]: https://github.com/syb1v/sklad/releases/tag/v0.5.0
 [0.4.0]: https://github.com/syb1v/sklad/releases/tag/v0.4.0
 [0.3.0]: https://github.com/syb1v/sklad/releases/tag/v0.3.0

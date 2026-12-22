@@ -1,6 +1,8 @@
+import { invoke } from "@tauri-apps/api/core";
 import {
   ApiError,
   api,
+  isDesktopRuntime,
   newIdempotencyKey,
   type Order,
   type OutboxResult,
@@ -116,7 +118,11 @@ export async function cacheOfflineSnapshot(): Promise<OfflineSnapshot | null> {
       reservedOrders: orderPage.items,
       savedAt: new Date().toISOString(),
     };
-    await putKv("snapshot", snapshot);
+    if (isDesktopRuntime()) {
+      await invoke("offline_snapshot_put", { snapshot });
+    } else {
+      await putKv("snapshot", snapshot);
+    }
     return snapshot;
   } catch {
     return null;
@@ -125,6 +131,9 @@ export async function cacheOfflineSnapshot(): Promise<OfflineSnapshot | null> {
 
 export async function getOfflineSnapshot(): Promise<OfflineSnapshot | null> {
   try {
+    if (isDesktopRuntime()) {
+      return await invoke<OfflineSnapshot | null>("offline_snapshot_get");
+    }
     return (await getKv<OfflineSnapshot>("snapshot")) ?? null;
   } catch {
     return null;
@@ -192,6 +201,9 @@ export async function getCachedCatalog(): Promise<{
 }
 
 async function nextSequence(): Promise<number> {
+  if (isDesktopRuntime()) {
+    return invoke<number>("offline_next_sequence");
+  }
   const key = "sklad_offline_sequence";
   const current = Number.parseInt(localStorage.getItem(key) ?? "0", 10) || 0;
   const next = current + 1;
@@ -199,7 +211,10 @@ async function nextSequence(): Promise<number> {
   return next;
 }
 
-function deviceId(): string {
+async function deviceId(): Promise<string> {
+  if (isDesktopRuntime()) {
+    return invoke<string>("offline_device_id");
+  }
   const key = "sklad_offline_device";
   let value = localStorage.getItem(key);
   if (!value) {
@@ -221,19 +236,28 @@ export async function enqueueOffline(
     payload,
     status: "pending",
   };
-  const db = await openDb();
-  const tx = db.transaction("outbox", "readwrite");
-  tx.objectStore("outbox").put(op);
-  await txDone(tx);
+  if (isDesktopRuntime()) {
+    await invoke("offline_outbox_put", { op });
+  } else {
+    const db = await openDb();
+    const tx = db.transaction("outbox", "readwrite");
+    tx.objectStore("outbox").put(op);
+    await txDone(tx);
+  }
   notifyOfflineChanged();
   return op;
 }
 
 export async function listOutbox(): Promise<OutboxOp[]> {
   try {
-    const db = await openDb();
-    const tx = db.transaction("outbox", "readonly");
-    const all = (await requestResult(tx.objectStore("outbox").getAll())) as OutboxOp[];
+    let all: OutboxOp[];
+    if (isDesktopRuntime()) {
+      all = await invoke<OutboxOp[]>("offline_outbox_list");
+    } else {
+      const db = await openDb();
+      const tx = db.transaction("outbox", "readonly");
+      all = (await requestResult(tx.objectStore("outbox").getAll())) as OutboxOp[];
+    }
     return all.sort((left, right) => left.sequence - right.sequence);
   } catch {
     return [];
@@ -241,10 +265,14 @@ export async function listOutbox(): Promise<OutboxOp[]> {
 }
 
 export async function discardOfflineOp(id: string): Promise<void> {
-  const db = await openDb();
-  const tx = db.transaction("outbox", "readwrite");
-  tx.objectStore("outbox").delete(id);
-  await txDone(tx);
+  if (isDesktopRuntime()) {
+    await invoke("offline_outbox_delete", { id });
+  } else {
+    const db = await openDb();
+    const tx = db.transaction("outbox", "readwrite");
+    tx.objectStore("outbox").delete(id);
+    await txDone(tx);
+  }
   notifyOfflineChanged();
 }
 
@@ -268,9 +296,9 @@ export async function syncOfflineOutbox(): Promise<{
     try {
       const response = await api<OutboxResult>("/offline/sync", {
         body: {
-          device_id: deviceId(),
-          device_kind: "pwa",
-          label: "SKLAD PWA",
+          device_id: await deviceId(),
+          device_kind: isDesktopRuntime() ? "tauri" : "pwa",
+          label: isDesktopRuntime() ? "SKLAD Desktop" : "SKLAD PWA",
           ops: batch.map((op) => ({
             client_op_id: op.id,
             sequence: op.sequence,
@@ -281,9 +309,10 @@ export async function syncOfflineOutbox(): Promise<{
         },
       });
       const byId = new Map(response.results.map((result) => [result.client_op_id, result]));
-      const db = await openDb();
-      const tx = db.transaction("outbox", "readwrite");
-      const store = tx.objectStore("outbox");
+      const desktop = isDesktopRuntime();
+      const db = desktop ? null : await openDb();
+      const tx = db ? db.transaction("outbox", "readwrite") : null;
+      const store = tx ? tx.objectStore("outbox") : null;
       for (const op of batch) {
         const result = byId.get(op.id);
         if (!result) {
@@ -291,19 +320,22 @@ export async function syncOfflineOutbox(): Promise<{
           continue;
         }
         if (result.status === "applied" || result.status === "duplicate") {
-          store.delete(op.id);
+          if (desktop) await invoke("offline_outbox_delete", { id: op.id });
+          else store?.delete(op.id);
           applied += 1;
         } else {
-          store.put({
+          const rejectedOp: OutboxOp = {
             ...op,
             status: "rejected",
             error_code: result.error_code ?? "rejected",
             error_detail: result.error_detail ?? "Операция отклонена сервером",
-          });
+          };
+          if (desktop) await invoke("offline_outbox_put", { op: rejectedOp });
+          else store?.put(rejectedOp);
           rejected += 1;
         }
       }
-      await txDone(tx);
+      if (tx) await txDone(tx);
     } catch {
       remaining += batch.length;
     }

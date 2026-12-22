@@ -5,7 +5,7 @@
 категориям и центральная PostgreSQL как единственный источник истины.
 
 - Репозиторий: <https://github.com/syb1v/sklad>
-- Текущая версия: [`VERSION`](VERSION) — `0.5.0`
+- Текущая версия: [`VERSION`](VERSION) — `0.6.0`
 - История изменений: [`CHANGELOG.md`](CHANGELOG.md)
 
 ## Статус
@@ -16,7 +16,7 @@
 для внешнего бота, офлайн-очередь PWA. Интерфейс сгруппирован в 5 разделов: Касса, Заказы,
 Каталог, Склад, Настройки.
 
-Tauri 2 desktop-клиент добавлен (окно приложения, встроенный web UI, запуск локального API как sidecar). Следующие этапы: перенос офлайн-очереди в SQLite внутри Tauri и эксплуатационный контур. Telegram-бот
+Tauri 2 desktop-клиент добавлен (окно приложения, встроенный web UI, запуск локального API как sidecar). Tauri-офлайн-очередь хранится в SQLite (`offline.sqlite3` в app data). Следующие этапы: эксплуатационный контур, нагрузки/бэкапы, полировка. Telegram-бот
 не разрабатывается — внешний бот интегрируется по [`docs/INTEGRATION.md`](docs/INTEGRATION.md).
 Текущее состояние — [`docs/PLAN.md`](docs/PLAN.md).
 
@@ -84,7 +84,9 @@ cargo build --release -p sklad-server --features embed-ui
 ```
 
 `sklad-desktop` — окно Tauri 2. Если локальный API на 18090 не запущен, приложение само запускает
-соседний бинарник `sklad` (PostgreSQL должен быть поднят: `docker start sklad-pg`). Для сборки:
+соседний бинарник `sklad` (PostgreSQL должен быть поднят: `docker start sklad-pg`). В Tauri
+офлайн-снимок и очередь хранятся в `offline.sqlite3` в app data dir; в web/PWA — в IndexedDB.
+Для сборки:
 
 ```bash
 npm --prefix apps/web run build
@@ -154,7 +156,7 @@ verification/              SQL-проверки схемы, race-тест, гр�
 
 ## Версионирование
 
-Используется SemVer и теги `vX.Y.Z`. Версия `0.5.0` синхронизирована в `VERSION`, `Cargo.toml`,
+Используется SemVer и теги `vX.Y.Z`. Версия `0.6.0` синхронизирована в `VERSION`, `Cargo.toml`,
 `apps/web/package.json`, `apps/web/package-lock.json` и `CHANGELOG.md`; тест
 `apps/sklad-server/tests/version.rs` проверяет согласованность. Порядок выпуска — в
 [`docs/VERSIONING.md`](docs/VERSIONING.md).
