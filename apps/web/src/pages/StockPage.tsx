@@ -114,10 +114,7 @@ export function StockPage({ user }: { user: Me }) {
       <div className="page-head">
         <div>
           <h2>Остатки</h2>
-          <p>
-            Текущий баланс по складам. Наличие — всё, что лежит на складе; доступно — можно
-            продать; резерв заказов — зарезервировано под конкретные заказы.
-          </p>
+          <p>Остатки по складам: сколько всего, сколько можно продать и сколько зарезервировано под заказы.</p>
         </div>
         <div className="page-actions">
           <button className="button button-secondary" type="button" onClick={() => void load()}>

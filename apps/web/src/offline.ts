@@ -361,7 +361,7 @@ export async function syncOfflineOutbox(): Promise<{
             ...op,
             status: "rejected",
             error_code: result.error_code ?? "rejected",
-            error_detail: result.error_detail ?? "Операция отклонена сервером",
+            error_detail: result.error_detail ?? "Не удалось отправить операцию",
           };
           if (desktop) await invoke("offline_outbox_put", { op: rejectedOp });
           else store?.put(rejectedOp);

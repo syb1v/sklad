@@ -184,7 +184,7 @@ export function App() {
         </nav>
         <div className="sidebar-foot">
           Версия
-          <span className="mono">{__APP_VERSION__} · Desktop</span>
+          <span className="mono">{__APP_VERSION__}</span>
           <div className="sidebar-barcode" aria-hidden="true">
             {BARCODE_WIDTHS.map((width, index) => (
               <span key={index} style={{ width: `${width + 1}px`, flex: "none" }} />
@@ -197,7 +197,7 @@ export function App() {
         <header className="topbar">
           <div className="topbar-title">
             <h1>СКЛАД</h1>
-            <span>{title} · локальный сервер</span>
+            <span>{title}</span>
           </div>
           <div className="topbar-user">
             <div className="user-chip">
@@ -254,17 +254,17 @@ function OfflineQueueBanner({
   return (
     <section className="offline-banner">
       <div className="offline-banner-main">
-        <strong>Офлайн-очередь</strong>
+        <strong>Неотправленные операции</strong>
         <span>
-          {pending.length > 0 ? `${pending.length} ждёт синхронизации` : "нет ожидающих"}
-          {rejected.length > 0 ? ` · ${rejected.length} отклонено` : ""}
-          {typeof navigator !== "undefined" && !navigator.onLine ? " · сеть недоступна" : ""}
+          {pending.length > 0 ? `${pending.length} ждёт отправки` : "нет ожидающих"}
+          {rejected.length > 0 ? ` · ${rejected.length} не отправлено` : ""}
+          {typeof navigator !== "undefined" && !navigator.onLine ? " · нет связи" : ""}
         </span>
       </div>
       <div className="offline-banner-actions">
         {pending.length > 0 && (
           <button className="button button-secondary button-small" type="button" onClick={onSync}>
-            Синхронизировать
+            Отправить
           </button>
         )}
         <button className="button button-ghost button-small" type="button" onClick={onRefresh}>
@@ -276,8 +276,8 @@ function OfflineQueueBanner({
           {rejected.map((op) => (
             <div className="offline-conflict" key={op.id}>
               <div>
-                <strong className="mono">{op.kind}</strong>{" "}
-                <span className="badge badge-danger">{op.error_code}</span>
+                <strong>{offlineKindLabel(op.kind)}</strong>{" "}
+                <span className="badge badge-danger">Не отправлено</span>
                 <div className="cell-sub">{op.error_detail}</div>
               </div>
               <button
@@ -287,7 +287,7 @@ function OfflineQueueBanner({
                   void discardOfflineOp(op.id).then(onRefresh);
                 }}
               >
-                Убрать из очереди
+                Удалить
               </button>
             </div>
           ))}
@@ -295,4 +295,11 @@ function OfflineQueueBanner({
       )}
     </section>
   );
+}
+
+function offlineKindLabel(kind: string): string {
+  if (kind === "sale") return "Продажа";
+  if (kind === "order_fulfill") return "Выдача заказа";
+  if (kind === "writeoff") return "Списание";
+  return "Операция";
 }

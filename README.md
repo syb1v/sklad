@@ -5,7 +5,7 @@
 категориям и центральная PostgreSQL как единственный источник истины.
 
 - Репозиторий: <https://github.com/syb1v/sklad>
-- Текущая версия: [`VERSION`](VERSION) — `0.7.2`
+- Текущая версия: [`VERSION`](VERSION) — `0.7.3`
 - История изменений: [`CHANGELOG.md`](CHANGELOG.md)
 
 ## Статус
@@ -163,7 +163,7 @@ verification/              SQL-проверки схемы, race-тест, гр�
 
 ## Версионирование
 
-Используется SemVer и теги `vX.Y.Z`. Версия `0.7.2` синхронизирована в `VERSION`, `Cargo.toml`,
+Используется SemVer и теги `vX.Y.Z`. Версия `0.7.3` синхронизирована в `VERSION`, `Cargo.toml`,
 `apps/web/package.json`, `apps/web/package-lock.json` и `CHANGELOG.md`; тест
 `apps/sklad-server/tests/version.rs` проверяет согласованность. Порядок выпуска — в
 [`docs/VERSIONING.md`](docs/VERSIONING.md).

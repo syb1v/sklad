@@ -54,7 +54,7 @@ export function WriteoffPage() {
           setWarehouses(cached.warehouses);
           setProducts(cached.products);
           setWarehouseId((current) => current || cached.warehouses[0]?.id || "");
-          toast.warning("Нет сети: работаем с офлайн-кэшем каталога");
+          toast.warning("Нет связи — показаны сохранённые товары");
           return;
         }
       }
@@ -114,7 +114,7 @@ export function WriteoffPage() {
           lines: prepared,
         });
         toast.warning(
-          `Нет сети: списание поставлено в офлайн-очередь (#${op.sequence}). При нехватке остатка сервер его отклонит.`,
+          "Связи нет. Списание сохранено и отправится автоматически, когда связь появится. Если остатка не хватит, списание не пройдёт.",
         );
         setLines([emptyLine()]);
       } else {
@@ -163,10 +163,7 @@ export function WriteoffPage() {
       <div className="page-head">
         <div>
           <h2>Списание</h2>
-          <p>
-            Уменьшение доступного остатка без продажи: бой, утрата, внутренние нужды. Списать
-            больше, чем доступно, система не даст.
-          </p>
+          <p>Списание товара без продажи: бой, утрата, внутренние нужды.</p>
         </div>
       </div>
 

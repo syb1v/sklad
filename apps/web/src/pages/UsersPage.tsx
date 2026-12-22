@@ -104,10 +104,7 @@ export function UsersPage({ current }: { current: Me }) {
       <div className="page-head">
         <div>
           <h2>Пользователи</h2>
-          <p>
-            Учётные записи сотрудников и роли. Отключение пользователя отзывает его сессии;
-            последнего активного администратора отключить нельзя.
-          </p>
+          <p>Сотрудники и их доступ к системе.</p>
         </div>
         <div className="page-actions">
           <button className="button button-primary" type="button" onClick={() => setCreating(true)}>

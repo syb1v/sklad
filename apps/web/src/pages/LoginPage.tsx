@@ -92,9 +92,7 @@ export function LoginPage({
               {busy ? "Проверяем…" : "Войти"}
             </button>
           </div>
-          <div className="login-foot">
-            Сессия хранится в защищённой cookie. Для локального теста сервер работает без HTTPS.
-          </div>
+          <div className="login-foot">Доступ выдаёт администратор магазина.</div>
         </form>
       </section>
     </div>

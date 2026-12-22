@@ -140,10 +140,7 @@ export function CatalogPage({ user }: { user: Me }) {
       <div className="page-head">
         <div>
           <h2>Товары</h2>
-          <p>
-            Карточки товаров, штрихкоды, цены и свойства по категориям. Один товар может иметь
-            несколько штрихкодов.
-          </p>
+          <p>Товары, цены, штрихкоды и характеристики.</p>
         </div>
         {canWrite && (
           <div className="page-actions">
@@ -538,7 +535,7 @@ function ProductForm({
             })
           )}
           <label className="field span-2">
-            <span>Штрихкоды {product ? "(изменение через карточку API)" : "(по одному в строке)"}</span>
+            <span>Штрихкоды {product ? "(не редактируются при изменении)" : "(по одному в строке)"}</span>
             <textarea
               className="textarea"
               value={barcodes}

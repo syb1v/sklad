@@ -41,10 +41,7 @@ export function PlacesPage({ user }: { user: Me }) {
       <div className="page-head">
         <div>
           <h2>Склады</h2>
-          <p>
-            Склад — место хранения остатка. Продажи, приход, списание и резервы заказов
-            привязаны к складу.
-          </p>
+          <p>Склады магазина.</p>
         </div>
       </div>
       <ErrorBanner message={error} />

@@ -79,7 +79,7 @@ export function SalePage() {
         if (cached.warehouses.length > 0) {
           setWarehouses(cached.warehouses);
           setWarehouseId((current) => current || cached.warehouses[0]?.id || "");
-          toast.warning("Нет сети: работаем с офлайн-кэшем каталога");
+          toast.warning("Нет связи — показаны сохранённые товары");
           return;
         }
       }
@@ -169,7 +169,7 @@ export function SalePage() {
               offline,
               offline.available_qty ?? 0,
               true,
-              source === "manual" ? " (офлайн, ручной ввод)" : " (офлайн)",
+              source === "manual" ? " (без связи, ручной ввод)" : " (без связи)",
             );
             return;
           }
@@ -263,7 +263,7 @@ export function SalePage() {
           lines: lines.map((line) => ({ product_id: line.product.id, qty: line.qty })),
         });
         toast.warning(
-          `Нет сети: продажа поставлена в офлайн-очередь (#${op.sequence}). Она синхронизируется автоматически; при нехватке остатка сервер её отклонит.`,
+          "Связи нет. Продажа сохранена и отправится автоматически, когда связь появится. Если товар уже закончился, продажа не пройдёт.",
         );
         setLines([]);
         setPaymentNote("");
@@ -328,10 +328,7 @@ export function SalePage() {
       <div className="page-head">
         <div>
           <h2>Продажа</h2>
-          <p>
-            Быстрый поиск по названию или артикулу, сканирование штрихкода, оплата наличными
-            или криптой. Цена берётся из карточки товара на сервере.
-          </p>
+          <p>Поиск товара, сканирование штрихкода и продажа.</p>
         </div>
       </div>
 
@@ -349,7 +346,7 @@ export function SalePage() {
                   data-scan-capture="true"
                   value={buffer}
                   readOnly
-                  placeholder="Сканируйте штрихкод или введите его и нажмите Enter"
+                  placeholder="Отсканируйте штрихкод или введите вручную"
                   aria-label="Поле сканера штрихкода"
                 />
                 {buffer && (
@@ -367,10 +364,6 @@ export function SalePage() {
                     <Icon name="close" />
                   </button>
                 )}
-              </div>
-              <div className="scan-hint">
-                Штрихкоды — дополнительный быстрый способ. Основной поиск — по названию и
-                артикулу ниже.
               </div>
               <label className="field">
                 <span>Быстрый поиск товара</span>
@@ -580,11 +573,6 @@ export function SalePage() {
             >
               {busy ? "Проводим…" : "Провести продажу"}
             </button>
-            <div className="pos-tip">
-              Количество ограничено доступным остатком выбранного склада. Повторная отправка
-              защищена ключом идемпотентности. Без сети продажа попадёт в офлайн-очередь; сервер
-              может отклонить её, если остаток успел измениться.
-            </div>
           </div>
         </aside>
       </div>

@@ -86,10 +86,7 @@ export function JournalPage() {
       <div className="page-head">
         <div>
           <h2>Журнал движений</h2>
-          <p>
-            Неизменяемая история складских операций. Остаток меняется только здесь — прямой
-            правки баланса нет.
-          </p>
+          <p>История складских операций.</p>
         </div>
         <div className="page-actions">
           <button className="button button-secondary" type="button" onClick={() => void load()}>

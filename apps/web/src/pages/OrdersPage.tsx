@@ -53,7 +53,7 @@ export function OrdersPage({ user }: { user: Me }) {
         setWarehouses(cached.warehouses);
         setProducts(cached.products);
         setOrders(status && status !== "reserved" ? [] : cached.reservedOrders);
-        toast.warning("Нет сети: показаны зарезервированные заказы из офлайн-кэша");
+        toast.warning("Нет связи — показаны сохранённые заказы");
         return;
       }
       setError(errorText(err));
@@ -123,7 +123,7 @@ export function OrdersPage({ user }: { user: Me }) {
                 {row.original.lines.length} поз. · {qty} шт. · {warehouseName(row.original.warehouse_id)}
               </div>
               {row.original.external_ref && (
-                <div className="cell-sub mono">ref: {row.original.external_ref}</div>
+                <div className="cell-sub mono">№ {row.original.external_ref}</div>
               )}
             </>
           );
@@ -184,10 +184,7 @@ export function OrdersPage({ user }: { user: Me }) {
       <div className="page-head">
         <div>
           <h2>Заказы</h2>
-          <p>
-            Заказ из внешнего бота или приложения сразу резервирует товар под выдачу. Резерв
-            держится до выдачи или ручной отмены — без автоистечения.
-          </p>
+          <p>Заказы резервируют товар до выдачи или отмены.</p>
         </div>
         {canWrite && (
           <div className="page-actions">
@@ -252,7 +249,7 @@ export function OrdersPage({ user }: { user: Me }) {
             const orderId = fulfilling.id;
             setFulfilling(null);
             setOrders((current) => current.filter((order) => order.id !== orderId));
-            toast.warning("Нет сети: выдача заказа поставлена в офлайн-очередь");
+            toast.warning("Связи нет. Выдача заказа сохранена и отправится автоматически, когда связь появится.");
           }}
         />
       )}
