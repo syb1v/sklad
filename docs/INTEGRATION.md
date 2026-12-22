@@ -86,6 +86,10 @@ Authorization: Bearer sklad_...
 `GET /api/v1/products?search=...&include_images=true` — обычный список с keyset-пагинацией.
 При `include_images=true` у товаров появляется `images` (метаданные, не бинарные данные).
 
+`GET /api/v1/barcodes/{barcode}?warehouse_id=<uuid>` и
+`GET /api/v1/products/{id}?warehouse_id=<uuid>` возвращают товар вместе с `available_qty`
+по указанному складу (с учётом резервов под заказы). Без `warehouse_id` поле не возвращается.
+
 ## 2a. Категории и характеристики
 
 `GET /api/v1/categories` возвращает и человекочитаемые поля, и JSON Schema:

@@ -236,6 +236,7 @@ pub struct OfflineSyncResult {
 pub struct SearchProductResult {
     #[serde(flatten)]
     pub product: ProductView,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub available_qty: Option<i64>,
 }
 

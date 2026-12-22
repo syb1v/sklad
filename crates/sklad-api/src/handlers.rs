@@ -50,6 +50,11 @@ pub struct SearchQuery {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct ProductAvailabilityQuery {
+    warehouse_id: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct OrdersQuery {
     status: Option<String>,
     cursor: Option<String>,
@@ -314,14 +319,25 @@ pub async fn get_product(
     State(state): State<AppState>,
     AuthUser(principal): AuthUser,
     Path(id): Path<Uuid>,
-) -> Result<Json<ProductView>, ApiError> {
-    Ok(Json(
-        state
+    ApiQuery(query): ApiQuery<ProductAvailabilityQuery>,
+) -> Result<Json<SearchProductResult>, ApiError> {
+    let product = state
+        .service
+        .get_product(&principal, id)
+        .await
+        .map_err(ApiError)?;
+    let available_qty = match query.warehouse_id {
+        Some(warehouse_id) => state
             .service
-            .get_product(&principal, id)
+            .product_availability(&principal, product.id, warehouse_id)
             .await
             .map_err(ApiError)?,
-    ))
+        None => None,
+    };
+    Ok(Json(SearchProductResult {
+        product,
+        available_qty,
+    }))
 }
 
 pub async fn update_product(
@@ -385,14 +401,25 @@ pub async fn lookup_barcode(
     State(state): State<AppState>,
     AuthUser(principal): AuthUser,
     Path(barcode): Path<String>,
-) -> Result<Json<ProductView>, ApiError> {
-    Ok(Json(
-        state
+    ApiQuery(query): ApiQuery<ProductAvailabilityQuery>,
+) -> Result<Json<SearchProductResult>, ApiError> {
+    let product = state
+        .service
+        .find_product_by_barcode(&principal, &barcode)
+        .await
+        .map_err(ApiError)?;
+    let available_qty = match query.warehouse_id {
+        Some(warehouse_id) => state
             .service
-            .find_product_by_barcode(&principal, &barcode)
+            .product_availability(&principal, product.id, warehouse_id)
             .await
             .map_err(ApiError)?,
-    ))
+        None => None,
+    };
+    Ok(Json(SearchProductResult {
+        product,
+        available_qty,
+    }))
 }
 
 pub async fn list_warehouses(

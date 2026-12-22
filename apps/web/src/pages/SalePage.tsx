@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ColumnDef, StockFeatures } from "@tanstack/react-table";
 import {
+  ApiError,
   api,
   errorText,
   formatCents,
@@ -15,26 +16,32 @@ import {
   type Warehouse,
 } from "../api";
 import { DataTable, ErrorBanner, Icon, Notice } from "../components";
-import { enqueueOffline, getCachedCatalog, isNetworkError, offlineSearch } from "../offline";
+import {
+  enqueueOffline,
+  getCachedCatalog,
+  isNetworkError,
+  offlineBarcodeLookup,
+  offlineSearch,
+} from "../offline";
+import {
+  addProductToCart,
+  applyCartAvailability,
+  changeCartQty,
+  type CartLine,
+} from "../saleCart";
 import { useHidScanner } from "../useHidScanner";
-
-interface CartLine {
-  product: Product;
-  qty: number;
-}
 
 export function SalePage() {
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [products, setProducts] = useState<Product[]>([]);
   const [sales, setSales] = useState<StockDocument[]>([]);
   const [warehouseId, setWarehouseId] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [paymentNote, setPaymentNote] = useState("");
-  const [manualProductId, setManualProductId] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SearchProductResult[]>([]);
   const [searching, setSearching] = useState(false);
-  const [lines, setLines] = useState<CartLine[]>([]);
+  const [lines, setLinesState] = useState<CartLine[]>([]);
+  const linesRef = useRef<CartLine[]>([]);
   const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey());
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -42,6 +49,12 @@ export function SalePage() {
   const scanInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const inFlight = useRef(new Set<string>());
+
+  const setLines = useCallback((next: CartLine[] | ((current: CartLine[]) => CartLine[])) => {
+    const resolved = typeof next === "function" ? next(linesRef.current) : next;
+    linesRef.current = resolved;
+    setLinesState(resolved);
+  }, []);
 
   const focusScan = useCallback(() => {
     window.setTimeout(() => scanInputRef.current?.focus(), 0);
@@ -55,21 +68,16 @@ export function SalePage() {
   const load = useCallback(async () => {
     setError(null);
     try {
-      const [warehouseList, productPage] = await Promise.all([
-        api<Warehouse[]>("/warehouses"),
-        api<Page<Product>>("/products?limit=200"),
-      ]);
+      const warehouseList = await api<Warehouse[]>("/warehouses");
       const active = warehouseList.filter((warehouse) => warehouse.is_active);
       setWarehouses(active);
-      setProducts(productPage.items);
       setWarehouseId((current) => current || active[0]?.id || "");
       await loadSales();
     } catch (err) {
       if (isNetworkError(err)) {
         const cached = await getCachedCatalog();
-        if (cached.warehouses.length > 0 || cached.products.length > 0) {
+        if (cached.warehouses.length > 0) {
           setWarehouses(cached.warehouses);
-          setProducts(cached.products);
           setWarehouseId((current) => current || cached.warehouses[0]?.id || "");
           setNotice("Нет сети: работаем с офлайн-кэшем каталога");
           return;
@@ -119,43 +127,64 @@ export function SalePage() {
   }, [searchQuery, warehouseId]);
 
   const addProduct = useCallback(
-    (product: Product, focus = true) => {
-      setLines((current) => {
-        const existing = current.find((line) => line.product.id === product.id);
-        if (existing) {
-          return current.map((line) =>
-            line.product.id === product.id ? { ...line, qty: line.qty + 1 } : line,
-          );
-        }
-        return [...current, { product, qty: 1 }];
-      });
-      setError(null);
-      setNotice(`${product.article} · ${product.name} — добавлен`);
+    (product: Product, availableQty: number, focus = true): boolean => {
+      if (!warehouseId) {
+        setError("Сначала выберите склад");
+        return false;
+      }
+      const outcome = addProductToCart(linesRef.current, product, availableQty);
+      setLines(outcome.lines);
+      if (outcome.added) {
+        setError(null);
+        setNotice(outcome.message);
+      } else {
+        setError(outcome.message);
+        setNotice(null);
+      }
       if (focus) focusScan();
+      return outcome.added;
     },
-    [focusScan],
+    [focusScan, setLines, warehouseId],
   );
 
   const handleDetected = useCallback(
     async (code: string, source: "hid" | "manual") => {
       setError(null);
       setNotice(null);
+      if (!warehouseId) {
+        setError("Сначала выберите склад");
+        focusScan();
+        return;
+      }
       if (inFlight.current.has(code)) return;
       inFlight.current.add(code);
       try {
-        const product = await api<Product>(`/barcodes/${encodeURIComponent(code)}`);
-        addProduct(product);
-        if (source === "manual") {
+        const params = new URLSearchParams({ warehouse_id: warehouseId });
+        const product = await api<SearchProductResult>(
+          `/barcodes/${encodeURIComponent(code)}?${params}`,
+        );
+        const added = addProduct(product, product.available_qty ?? 0);
+        if (added && source === "manual") {
           setNotice(`${product.article} · ${product.name} — добавлен (ручной ввод)`);
         }
       } catch (err) {
+        if (isNetworkError(err)) {
+          const offline = await offlineBarcodeLookup(code, warehouseId);
+          if (offline) {
+            const added = addProduct(offline, offline.available_qty ?? 0);
+            if (added && source === "manual") {
+              setNotice(`${offline.article} · ${offline.name} — добавлен (офлайн, ручной ввод)`);
+            }
+            return;
+          }
+        }
         setError(`Штрихкод ${code}: ${errorText(err)}`);
         focusScan();
       } finally {
         inFlight.current.delete(code);
       }
     },
-    [addProduct, focusScan],
+    [addProduct, focusScan, warehouseId],
   );
 
   const { buffer, reset } = useHidScanner(true, (code, source) => void handleDetected(code, source));
@@ -170,13 +199,7 @@ export function SalePage() {
   );
 
   function changeQty(productId: string, delta: number) {
-    setLines((current) =>
-      current
-        .map((line) =>
-          line.product.id === productId ? { ...line, qty: line.qty + delta } : line,
-        )
-        .filter((line) => line.qty > 0),
-    );
+    setLines((current) => changeCartQty(current, productId, delta));
     focusScan();
   }
 
@@ -185,11 +208,27 @@ export function SalePage() {
     focusScan();
   }
 
-  function addManual() {
-    const product = products.find((item) => item.id === manualProductId);
-    if (!product) return;
-    addProduct(product);
-    setManualProductId("");
+  async function refreshCartAvailability(
+    targetWarehouseId: string,
+    currentLines: CartLine[],
+  ): Promise<{ lines: CartLine[]; adjusted: boolean }> {
+    const entries = await Promise.all(
+      currentLines.map(async (line) => {
+        try {
+          const params = new URLSearchParams({ warehouse_id: targetWarehouseId });
+          const product = await api<SearchProductResult>(
+            `/products/${line.product.id}?${params}`,
+          );
+          return [line.product.id, product.available_qty ?? 0] as const;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    const availability = new Map(
+      entries.filter((entry): entry is readonly [string, number] => entry !== null),
+    );
+    return applyCartAvailability(currentLines, availability);
   }
 
   async function checkout() {
@@ -233,6 +272,14 @@ export function SalePage() {
         );
         setLines([]);
         setPaymentNote("");
+      } else if (err instanceof ApiError && err.code === "insufficient_stock") {
+        const refreshed = await refreshCartAvailability(warehouseId, lines);
+        setLines(refreshed.lines);
+        setError(
+          refreshed.adjusted
+            ? "Остаток на складе изменился — корзина обновлена по актуальным данным."
+            : errorText(err),
+        );
       } else {
         setError(errorText(err));
       }
@@ -356,10 +403,12 @@ export function SalePage() {
                       type="button"
                       className="search-result"
                       key={result.id}
+                      disabled={(result.available_qty ?? 0) <= 0}
                       onClick={() => {
-                        addProduct(result, false);
-                        setSearchQuery("");
-                        setSearchResults([]);
+                        if (addProduct(result, result.available_qty ?? 0, false)) {
+                          setSearchQuery("");
+                          setSearchResults([]);
+                        }
                       }}
                     >
                       <span>
@@ -370,8 +419,12 @@ export function SalePage() {
                       </span>
                       <span className="search-result-side">
                         <span className="mono">{formatMoney(result.retail_price)} ₽</span>
-                        {result.available_qty !== null && (
-                          <span className="cell-sub">остаток {result.available_qty}</span>
+                        {result.available_qty != null && (
+                          <span className="cell-sub">
+                            {result.available_qty > 0
+                              ? `остаток ${result.available_qty}`
+                              : "нет в наличии"}
+                          </span>
                         )}
                       </span>
                     </button>
@@ -435,9 +488,18 @@ export function SalePage() {
                                   type="button"
                                   onClick={() => changeQty(line.product.id, 1)}
                                   aria-label="Увеличить количество"
+                                  disabled={line.qty >= line.availableQty}
+                                  title={
+                                    line.qty >= line.availableQty
+                                      ? `На складе доступно ${line.availableQty} шт.`
+                                      : "Увеличить количество"
+                                  }
                                 >
                                   +
                                 </button>
+                              </div>
+                              <div className="cell-sub">
+                                в корзине {line.qty} из {line.availableQty}
                               </div>
                             </td>
                             <td className="num mono">{formatCents(sumCents)} ₽</td>
@@ -511,32 +573,6 @@ export function SalePage() {
               />
             </label>
 
-            <div className="field">
-              <span>Добавить вручную из каталога</span>
-              <div style={{ display: "flex", gap: 8 }}>
-                <select
-                  className="select"
-                  value={manualProductId}
-                  onChange={(event) => setManualProductId(event.target.value)}
-                >
-                  <option value="">Выберите товар</option>
-                  {products.map((product) => (
-                    <option key={product.id} value={product.id}>
-                      {product.article} · {product.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  className="button button-secondary"
-                  type="button"
-                  onClick={addManual}
-                  disabled={!manualProductId}
-                >
-                  +
-                </button>
-              </div>
-            </div>
-
             <div className="cart-total">
               <span>Итого</span>
               <strong>{formatCents(totalCents)} ₽</strong>
@@ -551,8 +587,9 @@ export function SalePage() {
               {busy ? "Проводим…" : "Провести продажу"}
             </button>
             <div className="pos-tip">
-              Повторная отправка защищена ключом идемпотентности. Без сети продажа попадёт в
-              офлайн-очередь; сервер может отклонить её при нехватке остатка.
+              Количество ограничено доступным остатком выбранного склада. Повторная отправка
+              защищена ключом идемпотентности. Без сети продажа попадёт в офлайн-очередь; сервер
+              может отклонить её, если остаток успел измениться.
             </div>
           </div>
         </aside>

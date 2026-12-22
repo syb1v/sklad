@@ -255,6 +255,53 @@ async fn api_auth_idempotency_pagination_and_roles() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(me["login"], "admin");
 
+    let barcode = format!("46000000000{}7", 0);
+    let (status, _, lookup_plain) = send(
+        &app,
+        Method::GET,
+        &format!("/api/v1/barcodes/{barcode}"),
+        Some(&admin_cookie),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "barcode lookup: {lookup_plain}");
+    assert_eq!(lookup_plain["article"], "API-001");
+    assert!(lookup_plain.get("available_qty").is_none());
+
+    let (status, _, lookup_stock) = send(
+        &app,
+        Method::GET,
+        &format!(
+            "/api/v1/barcodes/{barcode}?warehouse_id={}",
+            h.register.warehouse_id
+        ),
+        Some(&admin_cookie),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "barcode stock: {lookup_stock}");
+    assert_eq!(lookup_stock["available_qty"], 5);
+
+    let (status, _, product_stock) = send(
+        &app,
+        Method::GET,
+        &format!(
+            "/api/v1/products/{}?warehouse_id={}",
+            h.product_id, h.register.warehouse_id
+        ),
+        Some(&admin_cookie),
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "product stock: {product_stock}");
+    assert_eq!(product_stock["available_qty"], 5);
+
     let unauth_me = send(
         &app,
         Method::POST,

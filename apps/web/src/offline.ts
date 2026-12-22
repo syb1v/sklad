@@ -103,19 +103,33 @@ async function getKv<T>(key: string): Promise<T | undefined> {
   return requestResult(tx.objectStore("kv").get(key)) as Promise<T | undefined>;
 }
 
+async function fetchAllPages<T>(path: string): Promise<T[]> {
+  const items: T[] = [];
+  let cursor: string | null = null;
+  do {
+    const separator = path.includes("?") ? "&" : "?";
+    const params = new URLSearchParams({ limit: "200" });
+    if (cursor) params.set("cursor", cursor);
+    const page = await api<Page<T>>(`${path}${separator}${params}`);
+    items.push(...page.items);
+    cursor = page.next_cursor;
+  } while (cursor);
+  return items;
+}
+
 export async function cacheOfflineSnapshot(): Promise<OfflineSnapshot | null> {
   try {
-    const [productPage, warehouses, balancePage, orderPage] = await Promise.all([
-      api<Page<Product>>("/products?limit=200&include_images=true"),
+    const [products, warehouses, balances, reservedOrders] = await Promise.all([
+      fetchAllPages<Product>("/products?include_images=true"),
       api<Warehouse[]>("/warehouses"),
-      api<Page<StockBalance>>("/stock/balances?limit=200"),
-      api<Page<Order>>("/orders?status=reserved&limit=100"),
+      fetchAllPages<StockBalance>("/stock/balances"),
+      fetchAllPages<Order>("/orders?status=reserved"),
     ]);
     const snapshot: OfflineSnapshot = {
-      products: productPage.items,
+      products,
       warehouses,
-      balances: balancePage.items,
-      reservedOrders: orderPage.items,
+      balances,
+      reservedOrders,
       savedAt: new Date().toISOString(),
     };
     if (isDesktopRuntime()) {
@@ -185,6 +199,25 @@ export async function offlineSearch(
     }
     return { ...product, available_qty: available };
   });
+}
+
+export async function offlineBarcodeLookup(
+  code: string,
+  warehouseId: string,
+): Promise<SearchProductResult | null> {
+  const snapshot = await getOfflineSnapshot();
+  if (!snapshot) return null;
+  const needle = normalize(code);
+  if (!needle) return null;
+  const product = snapshot.products.find((item) =>
+    item.barcodes.some((barcode) => normalize(barcode) === needle),
+  );
+  if (!product) return null;
+  const available_qty =
+    snapshot.balances.find(
+      (row) => row.product_id === product.id && row.warehouse_id === warehouseId,
+    )?.available_qty ?? 0;
+  return { ...product, available_qty };
 }
 
 export async function getCachedCatalog(): Promise<{

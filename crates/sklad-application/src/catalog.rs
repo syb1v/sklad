@@ -290,6 +290,17 @@ impl Service {
         Ok(product)
     }
 
+    pub async fn product_availability(
+        &self,
+        principal: &Principal,
+        product_id: Uuid,
+        warehouse_id: Uuid,
+    ) -> Result<Option<i64>, ServiceError> {
+        self.require(principal, Permission::CatalogRead)?;
+        let mut conn = self.db.pool.acquire().await?;
+        Ok(repo::available_qty_at_warehouse(&mut conn, product_id, warehouse_id).await?)
+    }
+
     pub async fn create_product(
         &self,
         principal: &Principal,
